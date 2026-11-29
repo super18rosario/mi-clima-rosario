@@ -1,12 +1,12 @@
 {
   "schema": 1,
-  "source": "INUMET / Colonia G3",
-  "station_id": 594,
-  "station_name": "Colonia G3",
-  "location": "Colonia, Uruguay",
-  "source_url": "https://www.inumet.gub.uy/tiempo/estaciones-meteorologicas-automaticas",
-  "observed_at_utc": "2026-11-29T12:00:00Z",
-  "collected_at_utc": "2026-11-29T12:07:02.050636Z",
-  "temperature_c": 28.4,
+  "source": "INIA GRAS / La Estanzuela",
+  "station_id": 584,
+  "station_name": "INIA La Estanzuela",
+  "location": "La Estanzuela, Colonia, Uruguay",
+  "source_url": "https://gras.inia.uy/agroclima/INIA_WN/inia_le.htm",
+  "observed_at_utc": "2026-11-29T12:02:32Z",
+  "collected_at_utc": "2026-11-29T12:34:45.305493Z",
+  "temperature_c": 27.9,
   "observation": true
 }
