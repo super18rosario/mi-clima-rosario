@@ -3,15 +3,15 @@
   "station_id": "IROSAR145",
   "station_name": "Rosario SC",
   "source": "Weather Underground PWS",
-  "temperature_c": 31.0,
-  "observed_at_utc": "2026-11-29T21:19:42Z",
-  "collected_at_utc": "2026-11-29T21:20:16.501716Z",
+  "temperature_c": 30.3,
+  "observed_at_utc": "2026-11-29T21:29:42Z",
+  "collected_at_utc": "2026-11-29T21:30:20.380548Z",
   "observation": true,
-  "humidity_pct": 53.0,
-  "dewpoint_c": 20.3,
-  "pressure_hpa": 1020.32,
+  "humidity_pct": 57.0,
+  "dewpoint_c": 20.8,
+  "pressure_hpa": 1020.66,
   "precip_rate_mm_h": 0.0,
   "precip_total_mm": 0.0,
-  "wind_speed_kmh": 3.2,
-  "wind_gust_kmh": 6.1
+  "wind_speed_kmh": 6.1,
+  "wind_gust_kmh": 7.2
 }
