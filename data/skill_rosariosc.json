@@ -141,8 +141,8 @@
     ]
   },
   "history_from_utc": "2026-11-21T12:40:36Z",
-  "history_readings": 1982,
-  "history_to_utc": "2026-12-06T02:20:16Z",
+  "history_readings": 2041,
+  "history_to_utc": "2026-12-06T12:00:15Z",
   "issue_local_times": {
     "2026-11-23": {
       "aifs": "08:34",
@@ -226,14 +226,14 @@
   "models": {
     "aifs": {
       "hourly": {
-        "bias_c": -0.67,
-        "mae_c": 1.68,
-        "n": 240,
-        "rmse_c": 2.14
+        "bias_c": -0.59,
+        "mae_c": 1.7,
+        "n": 250,
+        "rmse_c": 2.16
       },
       "hourly_bias_by_period_c": {
-        "madrugada": -0.01,
-        "mañana": -0.35,
+        "madrugada": 0.07,
+        "mañana": -0.19,
         "noche": -0.46,
         "tarde": -1.85
       },
@@ -252,14 +252,14 @@
     },
     "ecmwf": {
       "hourly": {
-        "bias_c": -1.4,
-        "mae_c": 1.84,
-        "n": 216,
-        "rmse_c": 2.29
+        "bias_c": -1.34,
+        "mae_c": 1.83,
+        "n": 226,
+        "rmse_c": 2.27
       },
       "hourly_bias_by_period_c": {
-        "madrugada": -0.19,
-        "mañana": -1.51,
+        "madrugada": -0.14,
+        "mañana": -1.44,
         "noche": -1.48,
         "tarde": -2.43
       },
@@ -278,13 +278,13 @@
     },
     "gfs": {
       "hourly": {
-        "bias_c": -1.17,
-        "mae_c": 1.64,
-        "n": 240,
+        "bias_c": -1.11,
+        "mae_c": 1.63,
+        "n": 250,
         "rmse_c": 2.03
       },
       "hourly_bias_by_period_c": {
-        "madrugada": -0.86,
+        "madrugada": -0.68,
         "mañana": -1.27,
         "noche": -1.46,
         "tarde": -1.07
@@ -304,14 +304,14 @@
     },
     "icon": {
       "hourly": {
-        "bias_c": -0.62,
-        "mae_c": 1.13,
-        "n": 240,
-        "rmse_c": 1.44
+        "bias_c": -0.59,
+        "mae_c": 1.15,
+        "n": 250,
+        "rmse_c": 1.46
       },
       "hourly_bias_by_period_c": {
         "madrugada": 0.13,
-        "mañana": -1.3,
+        "mañana": -1.19,
         "noche": -0.35,
         "tarde": -0.97
       },
@@ -418,7 +418,7 @@
       "tmin_hourly": 8.7
     },
     "2026-12-05": {
-      "readings": 142,
+      "readings": 145,
       "tmax_10min": 34.6,
       "tmax_hourly": 34.6,
       "tmin_10min": 12.2,
