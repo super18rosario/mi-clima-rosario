@@ -146,8 +146,8 @@
     ]
   },
   "history_from_utc": "2026-11-21T12:40:36Z",
-  "history_readings": 2131,
-  "history_to_utc": "2026-12-07T02:29:19Z",
+  "history_readings": 2198,
+  "history_to_utc": "2026-12-07T13:30:18Z",
   "issue_local_times": {
     "2026-11-23": {
       "aifs": "08:34",
@@ -238,13 +238,13 @@
     "aifs": {
       "hourly": {
         "bias_c": -0.6,
-        "mae_c": 1.68,
-        "n": 264,
-        "rmse_c": 2.13
+        "mae_c": 1.65,
+        "n": 275,
+        "rmse_c": 2.1
       },
       "hourly_bias_by_period_c": {
-        "madrugada": 0.07,
-        "mañana": -0.16,
+        "madrugada": 0.04,
+        "mañana": -0.21,
         "noche": -0.55,
         "tarde": -1.76
       },
@@ -263,14 +263,14 @@
     },
     "ecmwf": {
       "hourly": {
-        "bias_c": -1.3,
+        "bias_c": -1.31,
         "mae_c": 1.83,
-        "n": 240,
-        "rmse_c": 2.25
+        "n": 251,
+        "rmse_c": 2.24
       },
       "hourly_bias_by_period_c": {
-        "madrugada": -0.14,
-        "mañana": -1.34,
+        "madrugada": -0.26,
+        "mañana": -1.39,
         "noche": -1.54,
         "tarde": -2.16
       },
@@ -289,14 +289,14 @@
     },
     "gfs": {
       "hourly": {
-        "bias_c": -1.09,
-        "mae_c": 1.64,
-        "n": 264,
+        "bias_c": -1.12,
+        "mae_c": 1.65,
+        "n": 275,
         "rmse_c": 2.03
       },
       "hourly_bias_by_period_c": {
-        "madrugada": -0.68,
-        "mañana": -1.24,
+        "madrugada": -0.79,
+        "mañana": -1.29,
         "noche": -1.5,
         "tarde": -0.93
       },
@@ -316,13 +316,13 @@
     "icon": {
       "hourly": {
         "bias_c": -0.6,
-        "mae_c": 1.16,
-        "n": 264,
-        "rmse_c": 1.47
+        "mae_c": 1.17,
+        "n": 275,
+        "rmse_c": 1.46
       },
       "hourly_bias_by_period_c": {
-        "madrugada": 0.13,
-        "mañana": -1.12,
+        "madrugada": 0.1,
+        "mañana": -1.13,
         "noche": -0.45,
         "tarde": -0.95
       },
@@ -436,7 +436,7 @@
       "tmin_hourly": 12.4
     },
     "2026-12-06": {
-      "readings": 146,
+      "readings": 148,
       "tmax_10min": 30.8,
       "tmax_hourly": 29.9,
       "tmin_10min": 16.9,
