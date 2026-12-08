@@ -34,7 +34,7 @@ def api_url(model_code):
     args = {
         'latitude': COORDS[0], 'longitude': COORDS[1],
         'timezone': 'America/Montevideo', 'daily': ','.join(FIELDS),
-        'forecast_days': 3, 'models': model_code,
+        'forecast_days': 10, 'models': model_code,
         # Misma consulta: agrega temperatura horaria para comparar con Rosario SC.
         'hourly': 'temperature_2m',
     }
@@ -138,8 +138,7 @@ def build_capture(fetcher=fetch_model, now=None):
     local = now.astimezone(ZONE)
     today = local.date().isoformat()
     tomorrow = (local.date() + dt.timedelta(days=1)).isoformat()
-    day_after = (local.date() + dt.timedelta(days=2)).isoformat()
-    dates = (today, tomorrow, day_after)
+    dates = tuple((local.date() + dt.timedelta(days=i)).isoformat() for i in range(10))
     days = {date: {} for date in dates}
     failed = {}
     hourly = {}
