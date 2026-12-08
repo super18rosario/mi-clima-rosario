@@ -92,6 +92,7 @@ Estaciones cercanas a Rosario</div>
 <div class="temps"><div class="temp"><small>Temperatura máxima</small><b id="max">—</b><span class="temp-model" id="max-model"></span></div><div class="temp"><small>Temperatura mínima</small><b id="min">—</b><span class="temp-model" id="min-model"></span></div></div><p class="temp-evidence" id="temp-evidence">Pronósticos, no temperaturas medidas.</p>
 </section>
 <div class="notice" id="status" role="status" aria-live="polite">Cargando última recopilación…</div>
+<section class="panel" aria-labelledby="forecast-heading"><h2 id="forecast-heading">Pronóstico de 10 días</h2><p class="sub">Hoy y los próximos 9 días. La incertidumbre aumenta con el plazo.</p><div id="forecast-ten" aria-live="polite">Esperando datos.</div><p class="tiny">Máxima y mínima: referencia ECMWF o modelo disponible. Lluvia: rango entre modelos disponibles; coincidencia no equivale a probabilidad.</p></section>
 <details class="more-detail" id="pasos-panel"><summary>🌊 Estado de los pasos y mi acceso privado</summary>
 <section class="panel water-panel" id="pasos" aria-labelledby="pasos-heading">
   <div class="meta"><h2 id="pasos-heading">Estado de los pasos de Rosario</h2><span class="tag">Información comunitaria</span></div>
@@ -199,8 +200,25 @@ function chooseTemperatureReference(forecasts,skill,metric){
  return {value:forecasts[fallback][metric],model:fallback,days:0,
    mae:null,provisional:false};
 }
+function renderTen(){
+ const root=$('forecast-ten');root.replaceChildren();
+ const today=currentLocal();
+ for(let i=0;i<10;i++){
+  const date=addDay(today,i), vals=latest?.days?.[date]||{};
+  const row=el('div','source');row.style.gridTemplateColumns='1.3fr 1fr 1fr';
+  const max=primaryModels.map(k=>vals[k]?.tmax).find(Number.isFinite);
+  const min=primaryModels.map(k=>vals[k]?.tmin).find(Number.isFinite);
+  const rain=primaryModels.map(k=>vals[k]?.rain_mm).filter(Number.isFinite);
+  const wet=rain.filter(v=>v>=0.2).length;
+  const label=el('div');label.append(el('strong','',formatDay(date)),el('div','n',i>=7?'Mayor incertidumbre':i>=3?'Plazo medio':'Plazo corto'));
+  const temp=el('div');temp.append(el('div','n','Máx. / mín.'),el('b','',formatNum(max,'°')+' / '+formatNum(min,'°')));
+  const precip=el('div');precip.append(el('b','',rain.length?formatNum(Math.min(...rain))+'–'+formatNum(Math.max(...rain),' mm'):'Sin datos'),el('div','n',rain.length?wet+'/'+rain.length+' prevén lluvia · '+rain.length+'/3 disponibles':'Sin modelos'));
+  row.append(label,temp,precip);root.append(row);
+ }
+}
 function render(){
  if(!latest)return;
+ renderTen();
  const localNow=currentLocal();const date=day==='today'?localNow:addDay(localNow,1);
  const vals=latest.days?.[date]||{};
  const valid=primaryModels.map(key=>vals[key]).filter(v=>v&&typeof v.rain_mm==='number');
@@ -576,8 +594,8 @@ async function load(){
    latest=response;render();
    const hours=(Date.now()-collected.getTime())/3600000;
    const missing=Object.keys(response.errors||{});
-   // Se recopila cada 3 h; más de 9 h indica al menos dos recopilaciones perdidas.
-   const old=hours>9||hours< -1;
+   // Se recopila cada 3 h; advertir cuando se supera el intervalo con una hora de margen.
+   const old=hours>4||hours< -1;
    $('status').className=old?'notice warn':missing.length?'notice warn':'notice';
    $('status').textContent=(old?'Atención: datos desactualizados. ':'')+`Última recopilación: ${new Intl.DateTimeFormat('es-UY',{timeZone:'America/Montevideo',day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'}).format(collected)} (Uruguay).`+(missing.length?' Faltaron modelos: '+missing.map(s=>modelNames[s]||s).join(', ')+'.':'');
    $('updated').textContent='Información guardada automáticamente en el servidor. Actualizar no modifica los datos de origen.';
