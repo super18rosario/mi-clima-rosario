@@ -47,96 +47,97 @@
     "2026-12-06",
     "2026-12-07",
     "2026-12-08",
-    "2026-12-09"
+    "2026-12-09",
+    "2026-12-10"
   ],
   "minimum_days_for_ranking": 30,
   "models": {
     "aifs": {
       "rain": {
-        "accuracy_pct": 64.3,
+        "accuracy_pct": 65.1,
         "always_dry_correct": 33,
-        "correct": 27,
+        "correct": 28,
         "correct_dry": 18,
         "false_alarms": 15,
-        "hits": 9,
-        "mae_mm": 2.53,
+        "hits": 10,
+        "mae_mm": 3.08,
         "misses": 0,
-        "n": 42,
-        "observed_wet_days": 9
+        "n": 43,
+        "observed_wet_days": 10
       },
       "tmax": {
-        "mae_c": 1.4,
-        "n": 43
+        "mae_c": 1.38,
+        "n": 44
       },
       "tmin": {
-        "mae_c": 1.21,
-        "n": 43
+        "mae_c": 1.2,
+        "n": 44
       }
     },
     "ecmwf": {
       "rain": {
-        "accuracy_pct": 72.7,
+        "accuracy_pct": 73.3,
         "always_dry_correct": 32,
-        "correct": 32,
+        "correct": 33,
         "correct_dry": 20,
         "false_alarms": 12,
-        "hits": 12,
-        "mae_mm": 2.92,
+        "hits": 13,
+        "mae_mm": 2.9,
         "misses": 0,
-        "n": 44,
-        "observed_wet_days": 12
+        "n": 45,
+        "observed_wet_days": 13
       },
       "tmax": {
-        "mae_c": 1.29,
-        "n": 45
+        "mae_c": 1.27,
+        "n": 46
       },
       "tmin": {
-        "mae_c": 1.68,
-        "n": 45
+        "mae_c": 1.66,
+        "n": 46
       }
     },
     "gfs": {
       "rain": {
-        "accuracy_pct": 75.6,
+        "accuracy_pct": 76.1,
         "always_dry_correct": 33,
-        "correct": 34,
+        "correct": 35,
         "correct_dry": 23,
         "false_alarms": 10,
-        "hits": 11,
-        "mae_mm": 2.75,
+        "hits": 12,
+        "mae_mm": 2.93,
         "misses": 1,
-        "n": 45,
-        "observed_wet_days": 12
+        "n": 46,
+        "observed_wet_days": 13
       },
       "tmax": {
-        "mae_c": 1.76,
-        "n": 46
+        "mae_c": 1.81,
+        "n": 47
       },
       "tmin": {
-        "mae_c": 2.74,
-        "n": 46
+        "mae_c": 2.71,
+        "n": 47
       }
     },
     "icon": {
       "rain": {
-        "accuracy_pct": 76.6,
+        "accuracy_pct": 77.1,
         "always_dry_correct": 35,
-        "correct": 36,
+        "correct": 37,
         "correct_dry": 26,
         "false_alarms": 9,
-        "hits": 10,
-        "mae_mm": 2.0,
+        "hits": 11,
+        "mae_mm": 2.07,
         "misses": 2,
-        "n": 47,
-        "observed_wet_days": 12
+        "n": 48,
+        "observed_wet_days": 13
       },
       "tmax": {
-        "mae_c": 1.52,
-        "n": 48
+        "mae_c": 1.49,
+        "n": 49
       },
       "tmin": {
-        "mae_c": 1.55,
-        "n": 48
+        "mae_c": 1.56,
+        "n": 49
       }
     }
   },
