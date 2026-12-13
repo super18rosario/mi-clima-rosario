@@ -30,7 +30,10 @@ FINAL_STATES = frozenset({
 
 def decide(http_status, pages_status):
     """Devuelve (reintentar, motivo). Ante cualquier duda, no reintentar."""
-    if http_status == 404:
+    # Verificado en Actions (ejecución 49128822949): para una versión sin
+    # despliegue la API responde HTTP 200 con status "" (cadena vacía), no 404.
+    # Se aceptan ambas formas. Un status ausente (None) no se da por vacío.
+    if http_status == 404 or (http_status == 200 and pages_status == ""):
         return True, "no existe despliegue de Pages para esta versión (falló antes de crearse)"
     if http_status == 200 and pages_status in FINAL_STATES:
         return True, f"el despliegue anterior terminó en estado final «{pages_status}»"

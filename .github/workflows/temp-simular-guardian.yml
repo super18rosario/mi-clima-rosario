@@ -1,0 +1,46 @@
+name: TEMPORAL - simular reintento con guardián real (solo rama de Claude)
+# Solo lectura. Despliegues falsos; el guardián consulta la API real de Pages
+# con GITHUB_SHA de esta rama (sin despliegue). Se elimina antes de la revisión.
+on:
+  push:
+    branches: [claude/stoic-davinci-dc1jh3]
+    paths: ['.github/workflows/temp-simular-guardian.yml']
+permissions:
+  contents: read
+  pages: read
+jobs:
+  simular:
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    strategy:
+      fail-fast: false
+      matrix:
+        caso: [primero-ok, primero-falla-reintento-ok, ambos-fallan]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Publicar página (intento 1)
+        id: deployment
+        continue-on-error: true
+        run: |
+          echo "page_url=https://intento-1.invalid/" >> "$GITHUB_OUTPUT"
+          [ "${{ matrix.caso }}" = primero-ok ]
+      - name: Comprobar si es seguro reintentar la publicación
+        id: comprobar
+        if: steps.deployment.outcome == 'failure'
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          echo "::warning::Publicación en Pages falló en el intento 1; comprobando su estado en 30 s"
+          sleep 2
+          python scripts/pages_retry_guard.py
+      - name: Publicar página (intento 2)
+        id: deployment_retry
+        if: steps.comprobar.outputs.reintentar == 'true'
+        run: |
+          echo "page_url=https://intento-2.invalid/" >> "$GITHUB_OUTPUT"
+          [ "${{ matrix.caso }}" = primero-falla-reintento-ok ]
+      - name: Evidencia
+        if: always()
+        run: |
+          echo "caso=${{ matrix.caso }} intento1=${{ steps.deployment.outcome }} guardian=${{ steps.comprobar.outcome || 'skipped' }}/reintentar=${{ steps.comprobar.outputs.reintentar }} intento2=${{ steps.deployment_retry.outcome || 'skipped' }}"
+          echo "URL_ENTORNO=${{ steps.deployment.outcome == 'success' && steps.deployment.outputs.page_url || steps.deployment_retry.outputs.page_url }}"

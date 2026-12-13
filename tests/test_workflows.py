@@ -81,23 +81,29 @@ class WorkflowConcurrencyTests(unittest.TestCase):
                 self.assertRegex(first, r"continue-on-error:\s*true")
                 # El reintento solo corre si falló el primero y su fallo NO se oculta.
                 self.assertIn("id: deployment_retry", retry)
-                self.assertIn("if: steps.deployment.outcome == 'failure'", retry)
+                self.assertIn("if: steps.comprobar.outputs.reintentar == 'true'", retry)
                 self.assertNotRegex(retry, r"(?m)^\s+continue-on-error:", "un fallo final debe fallar el trabajo")
                 # Cada intento vence antes que el trabajo y cancela su propio
-                # despliegue: 2 x 4 min + 30 s de espera < timeout-minutes.
+                # despliegue: 2 x 4 min + 30 s de espera + 20 s de consulta del
+                # guardián + 5 min para los pasos previos (máx. medido: 3,2 min)
+                # < timeout-minutes.
                 job_minutes = int(re.search(r"timeout-minutes:\s*(\d+)", source).group(1))
-                total_ms = 30000
+                total_ms = 30000 + 20000
                 for step in deploys:
                     ms = int(re.search(r"timeout:\s*(\d+)", step).group(1))
                     self.assertLessEqual(ms, 300000)
                     total_ms += ms
                 self.assertLess(total_ms + 5 * 60000, job_minutes * 60000,
                                 "margen de 5 min para los pasos previos")
-                # Espera entre intentos, solo si hubo fallo, y visible como aviso.
-                wait = steps[steps.index(retry) - 1]
-                self.assertIn("if: steps.deployment.outcome == 'failure'", wait)
-                self.assertIn("::warning::", wait)
-                self.assertIn("sleep ", wait)
+                # Entre intentos: solo si hubo fallo, aviso visible, espera y
+                # guardián que impide reintentar sobre un despliegue aún activo.
+                guard = steps[steps.index(retry) - 1]
+                self.assertIn("id: comprobar", guard)
+                self.assertIn("if: steps.deployment.outcome == 'failure'", guard)
+                self.assertIn("::warning::", guard)
+                self.assertLess(guard.index("sleep "), guard.index("python scripts/pages_retry_guard.py"))
+                self.assertIn("GITHUB_TOKEN: ${{ github.token }}", guard)
+                self.assertNotRegex(guard, r"(?m)^\s+continue-on-error:", "si el guardián dice no, el trabajo falla")
                 # La URL del entorno sale del intento que realmente funcionó
                 # (deploy-pages fija page_url aunque luego falle la verificación).
                 self.assertIn("url: ${{ steps.deployment.outcome == 'success' && "
