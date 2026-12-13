@@ -1,0 +1,25 @@
+name: TEMPORAL - frescura publicada frente a main (solo lectura, rama de Claude)
+on:
+  push:
+    branches: ['claude/sonda-frescura-1797194073']
+permissions:
+  contents: read
+jobs:
+  sonda:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Comparar JSON publicados con main
+        shell: bash
+        run: |
+          set -u
+          base=https://super18rosario.github.io/mi-clima-rosario/data
+          raw=https://raw.githubusercontent.com/super18rosario/mi-clima-rosario/main/data
+          for pair in latest.json:collected_at_utc lightning.json:generated_at_utc; do
+            f=${pair%%:*}; k=${pair##*:}
+            pub=$(curl -fsS "$base/$f?t=$(date +%s)" | jq -r ".$k")
+            m=$(curl -fsS "$raw/$f" | jq -r ".$k")
+            echo "$f $k publicado=$pub main=$m"
+            [ "$pub" = "$m" ] && echo "  igual" || echo "  DISTINTO"
+          done
+          echo "ahora=$(date -u +%FT%TZ)"
