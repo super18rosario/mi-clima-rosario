@@ -25,7 +25,7 @@ concurrency:
 jobs:
   rayos:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 30
     environment:
       name: github-pages
       url: ${{ steps.deployment.outcome == 'success' && steps.deployment.outputs.page_url || steps.deployment_retry.outputs.page_url }}
@@ -104,16 +104,17 @@ jobs:
         continue-on-error: true
         uses: actions/deploy-pages@v4
         with:
-          # Si vence, deploy-pages intenta cancelar su despliegue. Si esa
-          # cancelación falla, el guardián lo detecta (mismo GITHUB_SHA) y no
-          # reintenta. No cubre despliegues de ejecuciones anteriores con otro SHA.
-          timeout: 240000
+          # 10 min, el valor por defecto de deploy-pages (el que regía antes del
+          # reintento). El 13-dic, 4 min no alcanzaron: Pages dejó el despliegue
+          # en cola y la acción lo canceló (ejecución 49157452371).
+          timeout: 600000
       - name: Comprobar si es seguro reintentar la publicación
         id: comprobar
         if: steps.deployment.outcome == 'failure'
-        # Solo reintenta si el despliegue del intento 1 no existe o ya terminó.
-        # Si sigue activo o su estado es desconocido (p. ej. falló su
-        # cancelación), no reintenta y la ejecución termina en error.
+        # Solo reintenta si el intento 1 no llegó a crear despliegue. Si terminó
+        # en un estado final, reintentar con el mismo SHA leería ese estado; si
+        # sigue activo o es desconocido podría solaparse: en esos casos no
+        # reintenta y la ejecución termina en error.
         env:
           GITHUB_TOKEN: ${{ github.token }}
         run: |
@@ -126,4 +127,4 @@ jobs:
         # Sin continue-on-error: si también falla, el trabajo termina en error.
         uses: actions/deploy-pages@v4
         with:
-          timeout: 240000
+          timeout: 600000

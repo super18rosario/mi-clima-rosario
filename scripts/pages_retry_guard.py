@@ -8,7 +8,9 @@ existente ya está en un estado final. Si sigue activo o no se puede saber
 termina en error de forma explícita. Así el reintento no se superpone al
 intento 1 de esta misma ejecución. Límite: solo consulta el despliegue de este
 GITHUB_SHA; no detecta uno que haya quedado activo de una ejecución anterior
-con otro SHA (riesgo que ya existía antes del reintento).
+con otro SHA (riesgo que ya existía antes del reintento). Solo se reintenta si
+el intento 1 no llegó a crear despliegue: con un estado final del mismo SHA,
+reintentar no sirve (verificado en producción).
 
 Uso: python scripts/pages_retry_guard.py  (lee GITHUB_REPOSITORY, GITHUB_SHA,
 GITHUB_TOKEN y GITHUB_OUTPUT). Escribe reintentar=true|false en GITHUB_OUTPUT.
@@ -32,17 +34,28 @@ FINAL_STATES = frozenset({
 
 
 def decide(http_status, pages_status):
-    """Devuelve (reintentar, motivo). Ante cualquier duda, no reintentar."""
+    """Devuelve (decisión, motivo); decisión: «reintentar», «publicado» o «detener».
+
+    Solo se reintenta si el intento 1 NO llegó a crear despliegue (p. ej. «No
+    artifacts named github-pages»). Pages identifica el despliegue por la
+    versión (GITHUB_SHA): verificado en producción (ejecuciones 49157452371 y
+    49157452485), un nuevo despliegue con un SHA cuyo despliegue ya terminó
+    cancelado lee ese mismo estado y falla en 5 s. Por eso un estado final no
+    se reintenta. Ante cualquier duda, no reintentar.
+    """
     # Verificado en Actions (ejecución 49128822949): para una versión sin
     # despliegue la API responde HTTP 200 con status "" (cadena vacía), no 404.
     # Se aceptan ambas formas. Un status ausente (None) no se da por vacío.
     if http_status == 404 or (http_status == 200 and pages_status == ""):
-        return True, "no existe despliegue de Pages para esta versión (falló antes de crearse)"
+        return "reintentar", "no existe despliegue de Pages para esta versión (falló antes de crearse)"
+    if http_status == 200 and pages_status == "succeed":
+        return "publicado", "el despliegue de esta versión terminó con éxito; no hace falta reintentar"
     if http_status == 200 and pages_status in FINAL_STATES:
-        return True, f"el despliegue anterior terminó en estado final «{pages_status}»"
+        return "detener", (f"el despliegue de esta versión terminó en «{pages_status}»; reintentar con el "
+                           "mismo SHA leería el mismo estado final")
     if http_status == 200:
-        return False, f"el despliegue anterior sigue en estado «{pages_status}»; reintentar podría solaparse"
-    return False, f"no se pudo conocer el estado del despliegue anterior (HTTP {http_status})"
+        return "detener", f"el despliegue anterior sigue en estado «{pages_status}»; reintentar podría solaparse"
+    return "detener", f"no se pudo conocer el estado del despliegue anterior (HTTP {http_status})"
 
 
 def fetch_status(repo, sha, token, timeout=20):
@@ -71,11 +84,14 @@ def main():
     sha = os.environ["GITHUB_SHA"]
     token = os.environ["GITHUB_TOKEN"]
     http_status, pages_status = fetch_status(repo, sha, token)
-    retry, reason = decide(http_status, pages_status)
+    decision, reason = decide(http_status, pages_status)
     with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
-        out.write(f"reintentar={'true' if retry else 'false'}\n")
-    if retry:
+        out.write(f"reintentar={'true' if decision == 'reintentar' else 'false'}\n")
+    if decision == "reintentar":
         print(f"::warning::Se reintenta la publicación: {reason}")
+        return 0
+    if decision == "publicado":
+        print(f"::warning::No se reintenta: {reason}")
         return 0
     print(f"::error::No se reintenta la publicación: {reason}")
     return 1
