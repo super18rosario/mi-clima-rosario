@@ -30,11 +30,11 @@ jobs:
           }
           for nombre, sha in casos.items():
               http, status = fetch_status(repo, sha, os.environ["GITHUB_TOKEN"])
-              print(nombre, "HTTP", http, "status", status, "->", decide(http, status))
+              print(nombre, "HTTP", http, "status", repr(status), "->", decide(http, status))
           # Campos de la respuesta (sin valores) para documentar la semántica.
           req = urllib.request.Request(f"https://api.github.com/repos/{repo}/pages/deployments/1324ab8d5f13ba3e27ccce4d111e415126e33f5d",
               headers={"Authorization": "Bearer " + os.environ["GITHUB_TOKEN"], "Accept": "application/vnd.github+json"})
           with urllib.request.urlopen(req, timeout=20) as r:
               print("claves de respuesta:", sorted(json.loads(r.read())))
           PY
-# rev 2
+# rev 3
