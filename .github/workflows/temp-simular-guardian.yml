@@ -15,7 +15,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        caso: [primero-ok, primero-falla-reintento-ok, ambos-fallan]
+        caso: [estado-desconocido]
     steps:
       - uses: actions/checkout@v4
       - name: Publicar página (intento 1)
@@ -28,7 +28,7 @@ jobs:
         id: comprobar
         if: steps.deployment.outcome == 'failure'
         env:
-          GITHUB_TOKEN: ${{ github.token }}
+          GITHUB_TOKEN: token-invalido-para-simular-estado-desconocido
         run: |
           echo "::warning::Publicación en Pages falló en el intento 1; comprobando su estado en 30 s"
           sleep 2
@@ -38,7 +38,7 @@ jobs:
         if: steps.comprobar.outputs.reintentar == 'true'
         run: |
           echo "page_url=https://intento-2.invalid/" >> "$GITHUB_OUTPUT"
-          [ "${{ matrix.caso }}" = primero-falla-reintento-ok ]
+          true  # si se ejecutara, la simulación fallaría la verificación
       - name: Evidencia
         if: always()
         run: |
