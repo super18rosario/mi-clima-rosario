@@ -11,12 +11,21 @@ def text(name):
 
 
 def group(source):
-    match = re.search(r"^concurrency:\s*\n\s+group:\s*(\S+)", source, re.M)
+    # Global o a nivel de trabajo (clima/rayos la declaran en el trabajo que publica).
+    match = re.search(r"^\s*concurrency:\s*\n\s+group:\s*(\S+)", source, re.M)
     return match.group(1) if match else None
 
 
+PUBLISH_JOB = {"clima.yml": "actualizar", "rayos.yml": "rayos"}
+
+
+def publish_job(name):
+    """Texto del trabajo que publica (clima/rayos tienen antes el trabajo «decidir»)."""
+    return text(name).split(f"\n  {PUBLISH_JOB[name]}:\n", 1)[1]
+
+
 def steps_of(source):
-    """Pasos del único trabajo, como bloques de texto que empiezan en «      - »."""
+    """Pasos del trabajo dado, como bloques de texto que empiezan en «      - »."""
     body = source.split("\n    steps:\n", 1)[1]
     return ["      - " + s for s in re.split(r"^      - ", body, flags=re.M)[1:]]
 
@@ -72,7 +81,7 @@ class WorkflowConcurrencyTests(unittest.TestCase):
     def test_publishers_retry_pages_deploy_once_and_fail_explicitly(self):
         for name in ("clima.yml", "rayos.yml"):
             with self.subTest(name):
-                source = text(name)
+                source = publish_job(name)
                 steps = steps_of(source)
                 deploys = [s for s in steps if "uses: actions/deploy-pages@" in s]
                 self.assertEqual(len(deploys), 2, "un intento y un solo reintento")
@@ -111,6 +120,71 @@ class WorkflowConcurrencyTests(unittest.TestCase):
                               "steps.deployment_retry.outputs.page_url }}", source)
                 # Ningún otro paso del trabajo queda tras la publicación.
                 self.assertIs(steps[-1], retry)
+    def test_publishers_gate_rosariosc_pulse_without_new_permissions(self):
+        for name, kind, job in (("clima.yml", "clima", "actualizar"), ("rayos.yml", "rayos", "rayos")):
+            with self.subTest(name):
+                source = text(name)
+                # Disparo por el pulso de Rosario SC, solo desde main.
+                self.assertRegex(source, r"workflow_run:\s*\n(\s+#.*\n)*\s+workflows: \['Rosario SC - temperatura propia'\]")
+                pulse = source.split("  workflow_run:\n", 1)[1].split("\n  schedule:", 1)[0]
+                self.assertIn("types: [completed]", pulse)
+                self.assertIn("branches: [main]", pulse)
+                # Permisos globales sin cambios y sin actions: write en ningún lado.
+                self.assertIn("permissions:\n  contents: write\n  pages: write\n  id-token: write\n", source)
+                self.assertNotIn("actions:", source)
+                # «decidir»: solo lectura, sin entorno, script correcto, y deja
+                # pasar siempre los disparos que no son workflow_run (cron, push, manual).
+                decidir = source.split("\n  decidir:\n", 1)[1].split(f"\n  {job}:\n", 1)[0]
+                self.assertIn("permissions:\n      contents: read", decidir)
+                self.assertNotIn("environment", decidir)
+                self.assertIn(f"python3 scripts/freshness_gate.py decidir {kind}", decidir)
+                self.assertIn('if [ "$GITHUB_EVENT_NAME" != "workflow_run" ]', decidir)
+                # El trabajo que publica depende de la decisión y lleva la cola.
+                publish = source.split(f"\n  {job}:\n", 1)[1]
+                self.assertIn("needs: decidir", publish)
+                self.assertIn("if: needs.decidir.outputs.ejecutar == 'true'", publish)
+                self.assertIn("group: mi-clima-publicar", publish.split("steps:", 1)[0])
+        # Rosario SC no cambia: sin dependencia de clima/rayos.
+        self.assertNotIn("workflow_run", text("rosariosc.yml"))
+
+    def test_clima_daily_observation_only_cron_manual_or_pending(self):
+        steps = steps_of(publish_job("clima.yml"))
+        diaria = next(s for s in steps if "id: diaria" in s)
+        self.assertIn("python3 scripts/freshness_gate.py observacion", diaria)
+        for script, marker in (("python scripts/observe.py", "steps.diaria.outputs.pendiente == 'true'"),
+                               ("python scripts/inia.py", "steps.diaria.outputs.pendiente_inia == 'true'")):
+            step = next(s for s in steps if script in s)
+            with self.subTest(script):
+                self.assertLess(steps.index(diaria), steps.index(step))
+                # Un pulso no la corre salvo que falte (cron no ejecutado o reemplazado en la cola).
+                self.assertNotIn("workflow_run", step)
+                self.assertRegex(step, r"if: .*github\.event_name == 'workflow_dispatch'")
+                self.assertIn("github.event.schedule == '23 6 * * *'", step)
+                self.assertIn(marker, step)
+
+    def test_publish_job_revalidates_under_lock_before_any_work(self):
+        cond = "steps.revalidar.outputs.continuar == 'true'"
+        for name, kind in (("clima.yml", "clima"), ("rayos.yml", "rayos")):
+            with self.subTest(name):
+                steps = steps_of(publish_job(name))
+                names = [s.split("\n", 1)[0] for s in steps]
+                reval = next(i for i, s in enumerate(steps) if "id: revalidar" in s)
+                # Antes: solo descargar y sincronizar main (checkout actualizado).
+                self.assertIn("uses: actions/checkout@", steps[0])
+                self.assertIn("git pull --ff-only origin main", steps[reval - 1])
+                self.assertEqual(reval, 2, names)
+                self.assertIn(f"python3 scripts/freshness_gate.py revalidar {kind}", steps[reval])
+                self.assertIn('if [ "$GITHUB_EVENT_NAME" != "workflow_run" ]', steps[reval])
+                self.assertNotRegex(steps[reval], r"(?m)^        if: ")
+                # Después: todo paso depende de la revalidación (los dos del
+                # reintento dependen del intento 1, que a su vez depende de ella).
+                for step in steps[reval + 1:]:
+                    with self.subTest(step.split("\n", 1)[0]):
+                        cond_line = re.search(r"(?m)^        if: (.*)$", step).group(1)
+                        self.assertTrue(cond_line.startswith(cond)
+                                        or cond_line in ("steps.deployment.outcome == 'failure'",
+                                                         "steps.comprobar.outputs.reintentar == 'true'"),
+                                        cond_line)
 
     def test_pull_request_tests_are_read_only(self):
         source = text("pruebas.yml")

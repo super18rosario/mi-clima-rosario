@@ -1,0 +1,236 @@
+"""Compuerta de frescura para clima/rayos: reglas unitarias (sin red)."""
+import datetime as dt
+import io
+import itertools
+import json
+import os
+import pathlib
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "scripts"))
+import freshness_gate as gate
+
+NOW = dt.datetime(2026, 12, 13, 15, 0, tzinfo=dt.timezone.utc)
+FRESH_OBS = NOW - dt.timedelta(hours=2)   # observación diaria ya hecha hoy (06:23 < 13:00)
+
+
+def ago(minutes):
+    return NOW - dt.timedelta(minutes=minutes)
+
+
+class WindowTests(unittest.TestCase):
+    def test_offsets_double_up_to_two_hours(self):
+        offsets = list(itertools.islice(gate.attempt_offsets(), 40))
+        self.assertEqual(offsets[:6], [0, 30, 90, 210, 330, 450])
+        gaps = [b - a for a, b in zip(offsets, offsets[1:])]
+        self.assertTrue(all(30 <= g <= 120 for g in gaps))
+        self.assertGreater(min(gaps), gate.WINDOW, "las ventanas no se solapan")
+
+    def test_any_pulse_gap_up_to_window_never_misses_a_window(self):
+        # Pulsos separados por G <= WINDOW minutos con cualquier desfase.
+        for threshold in (0, 20, 90, 210):
+            for start in [threshold + o for o in list(itertools.islice(gate.attempt_offsets(), 8))]:
+                for gap in (5, 10, 13, 17, 19.9):
+                    for phase in range(0, 20):
+                        pulses = [start - phase + gap * k for k in range(0, 10)]
+                        self.assertTrue(
+                            any(start <= p < start + gate.WINDOW and gate.in_attempt_window(p, threshold)
+                                for p in pulses), (threshold, start, gap, phase))
+
+    def test_regular_pulse_admits_at_most_two_per_window(self):
+        for phase in range(10):
+            ages = [90 + phase + 10 * k for k in range(-2, 300)]
+            for start in [90 + o for o in list(itertools.islice(gate.attempt_offsets(), 10))]:
+                inside = [a for a in ages if start <= a < start + gate.WINDOW]
+                self.assertIn(len(inside), (1, 2))
+
+    def test_modular_windows_match_offsets_and_have_no_horizon(self):
+        offsets = list(itertools.islice(gate.attempt_offsets(), 400))
+        for rel in range(0, offsets[-1]):
+            expected = any(o <= rel < o + gate.WINDOW for o in offsets)
+            self.assertEqual(gate.in_attempt_window(90 + rel, 90), expected, rel)
+        # Contraejemplo de ChatGPT: datos válidos de 31 y 60 días (y 1 año).
+        for days in (31, 60, 365):
+            start = days * 1440
+            hits = [m for m in range(start, start + gate.MAX_GAP) if gate.in_attempt_window(m, 90)]
+            self.assertEqual(len(hits), gate.WINDOW, days)
+            self.assertTrue(gate.decide("rayos", NOW, ago(start + (hits[0] - start)), None)[0], days)
+
+    def test_very_old_data_retries_at_most_every_two_hours(self):
+        # Caso real del 13-dic: rayos con ~13 h de antigüedad.
+        for start in range(700, 900):
+            ages = range(start, start + 125, 10)
+            self.assertTrue(any(gate.in_attempt_window(a, 90) for a in ages), start)
+
+    def test_recovery_window_every_two_hours(self):
+        hits = [m for m in range(24 * 60)
+                if gate.in_recovery_window(NOW.replace(hour=m // 60, minute=m % 60))]
+        self.assertEqual(len(hits), 12 * gate.WINDOW)
+        self.assertEqual(hits[0], 0)
+        self.assertEqual(hits[gate.WINDOW], 120)
+
+
+class DailyObservationTests(unittest.TestCase):
+    def test_due_is_last_0623_utc(self):
+        before = NOW.replace(hour=5)
+        self.assertEqual(gate.last_daily_due(before), (before - dt.timedelta(days=1)).replace(hour=6, minute=23))
+        self.assertEqual(gate.last_daily_due(NOW), NOW.replace(hour=6, minute=23))
+
+    def test_future_observation_is_not_done(self):
+        self.assertTrue(gate.observation_pending(NOW, NOW + dt.timedelta(days=3)))
+        self.assertTrue(gate.observation_pending(NOW, NOW + dt.timedelta(minutes=6)))
+        self.assertFalse(gate.observation_pending(NOW, NOW + dt.timedelta(minutes=4)))
+
+    def test_pending_rules(self):
+        self.assertTrue(gate.observation_pending(NOW, None))
+        # Caso real del 13-dic: última observación 12-dic 22:27, cron de 06:23 no corrió.
+        self.assertTrue(gate.observation_pending(NOW, dt.datetime(2026, 12, 12, 22, 27, tzinfo=dt.timezone.utc)))
+        self.assertFalse(gate.observation_pending(NOW, NOW.replace(hour=6, minute=40)))
+        self.assertFalse(gate.observation_pending(NOW.replace(hour=5), NOW.replace(hour=1)))
+
+
+class DecideTests(unittest.TestCase):
+    def d(self, kind, main, pages=None, obs=FRESH_OBS, now=NOW):
+        return gate.decide(kind, now, main, pages, obs)[0]
+
+    def test_fresh_data_does_not_run(self):
+        self.assertFalse(self.d("rayos", ago(30), ago(30)))
+        self.assertFalse(self.d("clima", ago(200), ago(200)))
+
+    def test_stale_main_runs_in_windows_only(self):
+        self.assertTrue(self.d("rayos", ago(90)))
+        self.assertTrue(self.d("rayos", ago(109)))
+        self.assertFalse(self.d("rayos", ago(110)))      # entre ventanas
+        self.assertTrue(self.d("rayos", ago(120)))       # 90 + 30
+        self.assertFalse(self.d("rayos", ago(150)))
+        self.assertTrue(self.d("rayos", ago(180)))       # 90 + 90
+        self.assertTrue(self.d("clima", ago(210)))
+        self.assertFalse(self.d("clima", ago(230)))
+
+    def test_publication_lag_triggers_republish_in_windows(self):
+        main = ago(25)
+        self.assertTrue(self.d("rayos", main, main - dt.timedelta(minutes=60)))
+        self.assertFalse(self.d("rayos", ago(45), ago(95)))
+        self.assertFalse(self.d("rayos", main, main - dt.timedelta(minutes=10)))
+
+    def test_pages_unreachable_evaluates_main_only(self):
+        self.assertTrue(self.d("rayos", ago(95), None))
+        self.assertFalse(self.d("rayos", ago(30), None))
+
+    def test_missing_corrupt_or_future_data_is_error_with_periodic_recovery(self):
+        for bad in (None, NOW + dt.timedelta(minutes=30)):
+            in_win = gate.decide("rayos", NOW.replace(hour=14, minute=5), bad, None)
+            out_win = gate.decide("rayos", NOW.replace(hour=14, minute=45), bad, None)
+            self.assertEqual((in_win[0], in_win[2]), (True, "error"))
+            self.assertEqual((out_win[0], out_win[2]), (False, "error"))
+
+    def test_rules_are_independent_windows(self):
+        # Contraejemplo de ChatGPT: pronóstico viejo FUERA de su ventana no debe
+        # tapar a la observación pendiente que SÍ está en ventana.
+        now = NOW.replace(hour=6, minute=28)                  # 5 min tras el 06:23
+        for age in range(211, 600):
+            if not gate.in_attempt_window(age, 210):
+                break
+        run, reason, _ = gate.decide("clima", now, now - dt.timedelta(minutes=age), None, None)
+        self.assertTrue(run, reason)
+        self.assertIn("observación diaria", reason)
+        # Y al revés: observación fuera de ventana no tapa al pronóstico en ventana.
+        now = NOW.replace(hour=6, minute=50)                  # 27 min: fuera de [0,20) y [30,50)
+        run, reason, _ = gate.decide("clima", now, now - dt.timedelta(minutes=215), None, None)
+        self.assertTrue(run, reason)
+        # Pages atrasado en ventana con main viejo fuera de ventana.
+        main = NOW - dt.timedelta(minutes=110)                # rayos: fuera de [90,110)
+        self.assertFalse(gate.in_attempt_window(110, 90))
+        self.assertTrue(gate.in_attempt_window(110, gate.PAGES_LAG + 90))
+        run, _, _ = gate.decide("rayos", NOW, main, main - dt.timedelta(minutes=60))
+        self.assertTrue(run)
+        # Dato roto en ventana de recuperación + observación pendiente.
+        run, reason, level = gate.decide("clima", NOW.replace(hour=8, minute=5), None, None, None)
+        self.assertEqual((run, level), (True, "error"))
+
+    def test_clima_runs_for_missing_daily_observation(self):
+        late = NOW.replace(hour=6, minute=23)
+        for minutes, expected in ((5, True), (25, False), (95, True)):
+            now = late + dt.timedelta(minutes=minutes)
+            main = now - dt.timedelta(minutes=60)          # pronóstico fresco
+            self.assertEqual(self.d("clima", main, obs=None, now=now), expected, minutes)
+            self.assertFalse(self.d("rayos", main, obs=None, now=now))
+
+
+class RevalidateTests(unittest.TestCase):
+    def test_no_windows_and_skips_if_already_refreshed(self):
+        self.assertTrue(gate.revalidate("rayos", NOW, ago(110), None)[0])   # fuera de ventana: igual sigue
+        self.assertFalse(gate.revalidate("rayos", NOW, ago(2), None)[0])    # otra ejecución actualizó
+        self.assertTrue(gate.revalidate("rayos", NOW, None, None)[0])       # roto: intentar recuperar
+        self.assertTrue(gate.revalidate("rayos", NOW, ago(5), ago(60))[0])  # Pages atrasado
+
+    def test_clima_continues_for_pending_observation(self):
+        self.assertTrue(gate.revalidate("clima", NOW, ago(5), None, None)[0])
+        self.assertFalse(gate.revalidate("clima", NOW, ago(5), None, FRESH_OBS)[0])
+
+
+class ParseTests(unittest.TestCase):
+    def test_parse(self):
+        self.assertEqual(gate.parse_utc("2026-12-13T01:14:55.230874Z").minute, 14)
+        for bad in (None, "", "ayer", 5, "2026-12-13T01:14:55"):
+            self.assertIsNone(gate.parse_utc(bad))
+
+
+class IoTests(unittest.TestCase):
+    def test_read_main_tolerates_bad_files(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = pathlib.Path(d)
+            (root / "data").mkdir()
+            with patch.object(gate, "ROOT", root):
+                self.assertIsNone(gate.read_main("rayos"))
+                (root / "data/lightning.json").write_text("{roto")
+                self.assertIsNone(gate.read_main("rayos"))
+                (root / "data/lightning.json").write_text("[1, 2]")
+                self.assertIsNone(gate.read_main("rayos"))
+                (root / "data/lightning.json").write_text(json.dumps({"generated_at_utc": "2026-12-13T03:17:34Z"}))
+                self.assertEqual(gate.read_main("rayos").hour, 3)
+
+    def test_read_pages_uses_published_path_and_tolerates_errors(self):
+        class R(io.BytesIO):
+            def __enter__(self): return self
+            def __exit__(self, *a): return False
+        body = json.dumps({"collected_at_utc": "2026-12-13T01:14:55Z"}).encode()
+        with patch("urllib.request.urlopen", return_value=R(body)) as op:
+            self.assertEqual(gate.read_pages("clima", "https://x.github.io/r/").hour, 1)
+        self.assertEqual(op.call_args[0][0].full_url, "https://x.github.io/r/data/latest.json")
+        for exc in (OSError("caída"), TimeoutError(), ValueError("json")):
+            with patch("urllib.request.urlopen", side_effect=exc):
+                self.assertIsNone(gate.read_pages("clima", "https://x.github.io/r/"))
+
+    def run_main(self, argv, main_time=None, pages_time=None, obs_time=None):
+        with tempfile.TemporaryDirectory() as d:
+            out = pathlib.Path(d) / "out"
+            env = {"GITHUB_REPOSITORY": "Super18rosario/mi-clima-rosario", "GITHUB_OUTPUT": str(out)}
+            with patch.dict(os.environ, env), \
+                    patch.object(gate, "read_main", return_value=main_time), \
+                    patch.object(gate, "read_pages", return_value=pages_time) as rp, \
+                    patch.object(gate, "read_time", return_value=obs_time), \
+                    patch("sys.stdout", new=io.StringIO()) as stdout:
+                os.environ.pop("PAGES_URL", None)
+                code = gate.main(argv)
+            return code, out.read_text(), stdout.getvalue(), rp
+
+    def test_modes_write_their_output_and_never_fail(self):
+        code, out, log, rp = self.run_main(["x", "decidir", "rayos"])
+        self.assertEqual(code, 0)
+        self.assertRegex(out, r"^ejecutar=(true|false)\n$")
+        self.assertIn("::error::", log)            # dato ausente: aviso explícito
+        self.assertIn("::warning::", log)          # Pages inaccesible
+        self.assertEqual(rp.call_args[0][1], "https://super18rosario.github.io/mi-clima-rosario/")
+        code, out, _, _ = self.run_main(["x", "revalidar", "clima"], main_time=dt.datetime.now(dt.timezone.utc),
+                                        obs_time=dt.datetime.now(dt.timezone.utc))
+        self.assertEqual((code, out), (0, "continuar=false\n"))
+        code, out, _, _ = self.run_main(["x", "observacion"], obs_time=None)
+        self.assertEqual((code, out), (0, "pendiente=true\npendiente_inia=true\n"))
+
+
+if __name__ == "__main__":
+    unittest.main()

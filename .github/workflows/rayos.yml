@@ -11,6 +11,12 @@ on:
       - 'tests/test_current_inia.py'
       - 'scripts/sync_weather_updates.py'
       - 'tests/test_sync_weather_updates.py'
+  workflow_run:
+    # Pulso de ~10 min de Rosario SC (cron-job.org). El trabajo «decidir»
+    # solo deja continuar si los datos están viejos; sin permisos nuevos.
+    workflows: ['Rosario SC - temperatura propia']
+    types: [completed]
+    branches: [main]
   schedule:
     # Casi cada hora; GitHub Actions puede demorar la ejecución.
     - cron: '46 * * * *'
@@ -19,11 +25,36 @@ permissions:
   pages: write
   id-token: write
 # Mismo grupo que clima.yml (únicos que despliegan Pages).
-concurrency:
-  group: mi-clima-publicar
-  cancel-in-progress: false
 jobs:
+  decidir:
+    # Sin entorno github-pages (no crea registros de despliegue) y solo lectura.
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    permissions:
+      contents: read
+    outputs:
+      ejecutar: ${{ steps.decision.outputs.ejecutar }}
+    steps:
+      - name: Descargar repositorio
+        if: github.event_name == 'workflow_run'
+        uses: actions/checkout@v4
+      - name: Decidir si hace falta actualizar
+        id: decision
+        shell: bash
+        run: |
+          if [ "$GITHUB_EVENT_NAME" != "workflow_run" ]; then
+            echo "Disparo $GITHUB_EVENT_NAME: se ejecuta siempre"
+            echo "ejecutar=true" >> "$GITHUB_OUTPUT"
+          else
+            python3 scripts/freshness_gate.py decidir rayos
+          fi
   rayos:
+    needs: decidir
+    if: needs.decidir.outputs.ejecutar == 'true'
+    # Concurrencia a nivel de trabajo: «decidir» no ocupa la cola de publicación.
+    concurrency:
+      group: mi-clima-publicar
+      cancel-in-progress: false
     runs-on: ubuntu-latest
     timeout-minutes: 15
     environment:
@@ -32,23 +63,46 @@ jobs:
     steps:
       - name: Descargar repositorio
         uses: actions/checkout@v4
+      - name: Sincronizar rama antes de revalidar
+        # Tras esperar en la cola, main puede haber avanzado.
+        run: git pull --ff-only origin main
+      - name: Revalidar frescura con la cola tomada y main actualizado
+        id: revalidar
+        # Solo para el pulso de Rosario SC: si mientras esperaba en la cola otra
+        # ejecución ya actualizó, se omite todo lo demás. Cron, push y manual: siempre.
+        shell: bash
+        run: |
+          if [ "$GITHUB_EVENT_NAME" != "workflow_run" ]; then
+            echo "Disparo $GITHUB_EVENT_NAME: se ejecuta siempre"
+            echo "continuar=true" >> "$GITHUB_OUTPUT"
+          else
+            python3 scripts/freshness_gate.py revalidar rayos
+          fi
       - name: Preparar Python
+        if: steps.revalidar.outputs.continuar == 'true'
         uses: actions/setup-python@v5
         with:
           python-version: '3.12'
       - name: Instalar lector NetCDF
+        if: steps.revalidar.outputs.continuar == 'true'
         run: python -m pip install --disable-pip-version-check netCDF4==1.7.4
       - name: Probar criterios de integridad
+        if: steps.revalidar.outputs.continuar == 'true'
         run: python -m unittest discover -s tests -p test_lightning.py -v
       - name: Comprobar lector INUMET / INIA
+        if: steps.revalidar.outputs.continuar == 'true'
         run: python -m unittest discover -s tests -p test_current_inia.py -v
       - name: Verificar reintentos seguros de publicación
+        if: steps.revalidar.outputs.continuar == 'true'
         run: python -m unittest discover -s tests -p test_sync_weather_updates.py -v
       - name: Consultar rayos detectados por NOAA
+        if: steps.revalidar.outputs.continuar == 'true'
         run: python scripts/lightning.py
       - name: Consultar temperatura observada INUMET / INIA
+        if: steps.revalidar.outputs.continuar == 'true'
         run: python scripts/current_inia.py
       - name: Guardar observación
+        if: steps.revalidar.outputs.continuar == 'true'
         shell: bash
         run: |
           git config user.name 'mi-clima-bot'
@@ -78,11 +132,13 @@ jobs:
             exit 1
           fi
       - name: Usar los datos más recientes del repositorio
+        if: steps.revalidar.outputs.continuar == 'true'
         # Evita publicar una lectura Rosario SC más vieja que la del repositorio.
         run: |
           git fetch origin main
           git reset --hard origin/main
       - name: Preparar página pública
+        if: steps.revalidar.outputs.continuar == 'true'
         shell: bash
         run: |
           mkdir -p _publish
@@ -90,12 +146,15 @@ jobs:
           cp -R data _publish/
           touch _publish/.nojekyll
       - name: Configurar Pages
+        if: steps.revalidar.outputs.continuar == 'true'
         uses: actions/configure-pages@v5
       - name: Subir página
+        if: steps.revalidar.outputs.continuar == 'true'
         uses: actions/upload-pages-artifact@v3
         with:
           path: _publish
       - name: Publicar página (intento 1)
+        if: steps.revalidar.outputs.continuar == 'true'
         id: deployment
         # Errores transitorios observados de Pages: «No artifacts named
         # "github-pages" were found» justo después de subir el artefacto y
