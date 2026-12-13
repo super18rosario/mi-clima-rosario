@@ -22,4 +22,9 @@ jobs:
             echo "$f $k publicado=$pub main=$m"
             [ "$pub" = "$m" ] && echo "  igual" || echo "  DISTINTO"
           done
+          for f in lightning.json latest.json; do
+            curl -sS -o /tmp/b -w "\n$f HTTP %{http_code} bytes %{size_download} age=%header{age} cache=%header{x-cache} lm=%header{last-modified}\n" "$base/$f?t=$(date +%s)"
+            head -c 300 /tmp/b; echo
+            jq -r 'keys|join(",")' /tmp/b 2>&1 | head -c 400; echo
+          done
           echo "ahora=$(date -u +%FT%TZ)"
