@@ -15,27 +15,40 @@ import pages_retry_guard as guard
 class DecideTests(unittest.TestCase):
     def test_no_deployment_allows_retry(self):
         # Respuesta real observada en Actions para una versión sin despliegue.
-        self.assertTrue(guard.decide(200, "")[0])
-        self.assertTrue(guard.decide(404, None)[0])
+        self.assertEqual(guard.decide(200, "")[0], "reintentar")
 
-    def test_final_states_allow_retry(self):
-        for status in ("succeed", "deployment_failed", "deployment_cancelled", "deployment_lost",
+    def test_404_is_not_taken_as_missing_deployment(self):
+        # Un 404 también puede ser falta de acceso: solo el 200 vacío comprobado
+        # en Actions (49128822949) permite reintentar.
+        decision, reason = guard.decide(404, None)
+        self.assertEqual(decision, "detener")
+        self.assertIn("HTTP 404", reason)
+
+    def test_succeeded_deployment_needs_no_retry(self):
+        self.assertEqual(guard.decide(200, "succeed")[0], "publicado")
+
+    def test_final_failure_states_are_not_retried_with_same_sha(self):
+        # Producción 13-dic (49157452371, 49157452485): tras «deployment_cancelled»,
+        # un nuevo despliegue con el mismo SHA leyó ese estado y falló en 5 s.
+        for status in ("deployment_failed", "deployment_cancelled", "deployment_lost",
                        "deployment_perms_error", "deployment_content_failed"):
             with self.subTest(status):
-                self.assertTrue(guard.decide(200, status)[0])
+                decision, reason = guard.decide(200, status)
+                self.assertEqual(decision, "detener")
+                self.assertIn("mismo SHA", reason)
 
     def test_active_or_unknown_states_block_retry(self):
         for status in ("deployment_queued", "deployment_in_progress", "syncing_files",
                        "updating_pages", "deployment_attempt_error", "algo_nuevo", None):
             with self.subTest(status):
-                retry, reason = guard.decide(200, status)
-                self.assertFalse(retry)
+                decision, reason = guard.decide(200, status)
+                self.assertEqual(decision, "detener")
                 self.assertIn("solaparse", reason)
 
     def test_api_errors_block_retry(self):
-        for http in (None, 401, 403, 500, 502):
+        for http in (None, 401, 403, 404, 500, 502):
             with self.subTest(http):
-                self.assertFalse(guard.decide(http, None)[0])
+                self.assertEqual(guard.decide(http, None)[0], "detener")
 
 
 class FetchTests(unittest.TestCase):
@@ -81,6 +94,16 @@ class MainTests(unittest.TestCase):
         self.assertIn("::error::", log)
         code, out, _ = self.run_main((None, None))
         self.assertEqual((code, out), (1, "reintentar=false\n"))
+        code, out, _ = self.run_main((404, None))
+        self.assertEqual((code, out), (1, "reintentar=false\n"))
+        code, out, log = self.run_main((200, "deployment_cancelled"))
+        self.assertEqual((code, out), (1, "reintentar=false\n"))
+        self.assertIn("::error::", log)
+
+    def test_already_published_does_not_fail(self):
+        code, out, log = self.run_main((200, "succeed"))
+        self.assertEqual((code, out), (0, "reintentar=false\n"))
+        self.assertIn("::warning::", log)
 
 
 if __name__ == "__main__":
