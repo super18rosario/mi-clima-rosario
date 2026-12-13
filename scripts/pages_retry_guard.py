@@ -13,8 +13,18 @@ con otro SHA (riesgo que ya existía antes del reintento). Solo se reintenta si
 el intento 1 no llegó a crear despliegue: con un estado final del mismo SHA,
 reintentar no sirve (verificado en producción).
 
-Uso: python scripts/pages_retry_guard.py  (lee GITHUB_REPOSITORY, GITHUB_SHA,
-GITHUB_TOKEN y GITHUB_OUTPUT). Escribe reintentar=true|false en GITHUB_OUTPUT.
+Modo «previo» (antes de subir y publicar, con la cola mi-clima-publicar
+tomada): solo publica si NO existe ningún despliegue de Pages para este
+GITHUB_SHA. El 13-dic, un segundo despliegue con el mismo SHA tras un
+«deployment_failed» (rayos y clima del mismo push) quedó «exitoso» pero sirvió
+archivos de 0 bytes. Por eso cualquier despliegue previo de esta versión,
+también «succeed», hace omitir la publicación (los datos ya quedaron guardados;
+publica la próxima ejecución, con otro SHA). Si la API no responde lo
+esperado, tampoco se publica y la ejecución termina en error.
+
+Uso: python scripts/pages_retry_guard.py [previo]  (lee GITHUB_REPOSITORY,
+GITHUB_SHA, GITHUB_TOKEN y GITHUB_OUTPUT). Sin argumento escribe
+reintentar=true|false y publicado=true|false; con «previo», publicar=true|false.
 """
 import json
 import os
@@ -61,6 +71,16 @@ def decide(http_status, pages_status):
     return "detener", f"no se pudo conocer el estado del despliegue anterior (HTTP {http_status})"
 
 
+def decide_before(http_status, pages_status):
+    """Antes de publicar. Devuelve (decisión, motivo); «publicar», «omitir» o «detener»."""
+    if http_status == 200 and pages_status == "":
+        return "publicar", "no hay despliegue de Pages para esta versión"
+    if http_status == 200 and isinstance(pages_status, str):
+        return "omitir", (f"esta versión ya tiene un despliegue de Pages («{pages_status}»); "
+                          "no se reutiliza el mismo SHA. Publicará la próxima ejecución")
+    return "detener", f"no se pudo confirmar que esta versión no tenga despliegue (HTTP {http_status})"
+
+
 def fetch_status(repo, sha, token, timeout=20):
     """Devuelve (http_status, status). http_status=None si falla la red."""
     req = urllib.request.Request(
@@ -82,14 +102,31 @@ def fetch_status(repo, sha, token, timeout=20):
         return None, None
 
 
-def main():
+def main(argv=None):
+    argv = sys.argv if argv is None else argv
+    mode = argv[1] if len(argv) > 1 else "reintento"
     repo = os.environ["GITHUB_REPOSITORY"]
     sha = os.environ["GITHUB_SHA"]
     token = os.environ["GITHUB_TOKEN"]
     http_status, pages_status = fetch_status(repo, sha, token)
+    if mode == "previo":
+        decision, reason = decide_before(http_status, pages_status)
+        with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
+            out.write(f"publicar={'true' if decision == 'publicar' else 'false'}\n")
+        if decision == "publicar":
+            print(f"Se publica: {reason}")
+            return 0
+        if decision == "omitir":
+            print(f"::warning::No se publica: {reason}")
+            return 0
+        print(f"::error::No se publica: {reason}")
+        return 1
+    if mode != "reintento":
+        raise SystemExit(f"modo desconocido: {mode}")
     decision, reason = decide(http_status, pages_status)
     with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
         out.write(f"reintentar={'true' if decision == 'reintentar' else 'false'}\n")
+        out.write(f"publicado={'true' if decision == 'publicado' else 'false'}\n")
     if decision == "reintentar":
         print(f"::warning::Se reintenta la publicación: {reason}")
         return 0

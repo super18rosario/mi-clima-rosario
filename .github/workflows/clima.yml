@@ -156,16 +156,28 @@ jobs:
           cp index.html manifest.webmanifest icon-192.png icon-512.png service-worker.js _publish/
           cp -R data _publish/
           touch _publish/.nojekyll
-      - name: Configurar Pages
+      - name: Comprobar que esta versión no tenga despliegue de Pages
+        id: previo
         if: steps.revalidar.outputs.continuar == 'true'
+        # Con la cola mi-clima-publicar tomada y los datos ya guardados en main.
+        # El 13-dic, un segundo despliegue con el mismo SHA tras un
+        # «deployment_failed» quedó «exitoso» pero sirvió archivos de 0 bytes.
+        # Si esta versión ya tiene cualquier despliegue (también «succeed»), no
+        # se publica (aviso, en verde): publicará la próxima ejecución, con otro
+        # SHA. Si la API no confirma, no se publica y la ejecución falla.
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python scripts/pages_retry_guard.py previo
+      - name: Configurar Pages
+        if: steps.revalidar.outputs.continuar == 'true' && steps.previo.outputs.publicar == 'true'
         uses: actions/configure-pages@v5
       - name: Subir página
-        if: steps.revalidar.outputs.continuar == 'true'
+        if: steps.revalidar.outputs.continuar == 'true' && steps.previo.outputs.publicar == 'true'
         uses: actions/upload-pages-artifact@v3
         with:
           path: _publish
       - name: Publicar página (intento 1)
-        if: steps.revalidar.outputs.continuar == 'true'
+        if: steps.revalidar.outputs.continuar == 'true' && steps.previo.outputs.publicar == 'true'
         id: deployment
         # Errores transitorios observados de Pages: «No artifacts named
         # "github-pages" were found» justo después de subir el artefacto y
@@ -199,3 +211,14 @@ jobs:
         uses: actions/deploy-pages@v4
         with:
           timeout: 600000
+      - name: Verificar la página publicada
+        id: verificar
+        if: steps.deployment.outcome == 'success' || steps.deployment_retry.outcome == 'success' || steps.comprobar.outputs.publicado == 'true'
+        # deploy-pages puede dar por exitoso un despliegue que sirve archivos de
+        # 0 bytes (13-dic). Compara index.html y data/*.json servidos con el
+        # artefacto: dañado → error explícito (los datos ya están en main);
+        # versión anterior o sin respuesta → aviso tras reintentar ~1 min.
+        timeout-minutes: 3
+        env:
+          PAGE_URL: ${{ steps.deployment_retry.outputs.page_url || steps.deployment.outputs.page_url }}
+        run: python scripts/pages_publish_check.py _publish

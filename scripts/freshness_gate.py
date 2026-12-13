@@ -29,13 +29,23 @@ Reglas (minutos):
     de clima la recupera.
   * Dato ausente, ilegible o con hora futura → ::error:: en cada pulso y un
     intento de recuperación cada MAX_GAP min (ventana por hora del día).
-  * Pages inaccesible → se omite esa regla con ::warning::.
+  * Pages sirve el archivo vacío, con JSON inválido, sin hora, con hora
+    futura o con 404 (o index.html vacío o truncado, en clima) → «corrupto»:
+    hace falta republicar. Backoff por despliegue: la antigüedad del
+    despliegue servido (Last-Modified) debe caer en una ventana que empieza en
+    PAGES_LAG + 0, 30, 90, 210, ... Nunca en cada pulso. Visto el 13-dic: HTTP
+    200 con 0 bytes en archivos distintos según el momento.
+  * Pages inaccesible (red, tiempo agotado, 5xx, 429, otros 4xx) → fallo de
+    transporte: no se puede juzgar, se omite esa regla con ::warning::.
 """
+import collections
 import datetime as dt
+import email.utils
 import json
 import os
 import pathlib
 import sys
+import urllib.error
 import urllib.request
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
@@ -55,6 +65,12 @@ WINDOW = 20                  # ventana de intento: tolera pulsos separados hasta
 FIRST_GAP = 30               # primer hueco entre intentos; luego se duplica
 MAX_GAP = 120                # tope: con datos muy viejos, un intento cada 2 h
 FUTURE_TOLERANCE = 5
+PAGES_HTML = ("index.html",)  # además del JSON propio, clima valida la portada
+
+# Lectura de Pages: estado «ok» | «corrupto» | «transporte»; time = hora del
+# JSON (solo con «ok»); deploy_age = minutos desde el Last-Modified servido.
+PagesRead = collections.namedtuple("PagesRead", "state time deploy_age detail")
+PAGES_TRANSPORT = PagesRead("transporte", None, None, "sin lectura")
 
 
 def parse_utc(value):
@@ -122,11 +138,13 @@ def broken(now, main_time):
     return main_time is None or (main_time - now).total_seconds() / 60 > FUTURE_TOLERANCE
 
 
-def needs_refresh(kind, now, main_time, pages_time):
+def needs_refresh(kind, now, main_time, pages_time, pages_problem=None):
     """Evaluación sin ventanas. Devuelve (hace_falta, motivo)."""
     _, _, threshold = KINDS[kind]
     if broken(now, main_time):
         return True, "dato en main ausente, ilegible o con hora futura"
+    if pages_problem is not None:
+        return True, f"Pages sirve contenido dañado ({pages_problem.detail})"
     age = (now - main_time).total_seconds() / 60
     if age >= threshold:
         return True, f"dato en main con {age:.0f} min (umbral {threshold})"
@@ -137,7 +155,7 @@ def needs_refresh(kind, now, main_time, pages_time):
     return False, f"datos frescos ({age:.0f} min)"
 
 
-def decide(kind, now, main_time, pages_time, observation_time=None):
+def decide(kind, now, main_time, pages_time, observation_time=None, pages_problem=None):
     """Modo «decidir»: cada regla se evalúa por separado con su propia ventana
     y se ejecuta si CUALQUIERA está en ventana. Devuelve (ejecutar, motivo, nivel)."""
     _, _, threshold = KINDS[kind]
@@ -154,6 +172,11 @@ def decide(kind, now, main_time, pages_time, observation_time=None):
             lag = (main_time - pages_time).total_seconds() / 60
             candidates.append((lag > PAGES_LAG, in_attempt_window(age, PAGES_LAG),
                                f"Pages atrasado {lag:.0f} min respecto de main"))
+    if pages_problem is not None:
+        level = "error"
+        window = (in_attempt_window(pages_problem.deploy_age, PAGES_LAG)
+                  if pages_problem.deploy_age is not None else in_recovery_window(now))
+        candidates.append((True, window, f"Pages sirve contenido dañado ({pages_problem.detail})"))
     if kind == "clima" and observation_pending(now, observation_time):
         late = (now - last_daily_due(now)).total_seconds() / 60
         candidates.append((True, in_attempt_window(late, 0),
@@ -167,9 +190,9 @@ def decide(kind, now, main_time, pages_time, observation_time=None):
     return False, "; ".join(r for _, r in due) + "; esperando la próxima ventana", level
 
 
-def revalidate(kind, now, main_time, pages_time, observation_time=None):
+def revalidate(kind, now, main_time, pages_time, observation_time=None, pages_problem=None):
     """Modo «revalidar»: sin ventanas, con main ya actualizado bajo la cola."""
-    needed, reason = needs_refresh(kind, now, main_time, pages_time)
+    needed, reason = needs_refresh(kind, now, main_time, pages_time, pages_problem)
     if needed:
         return True, reason
     if kind == "clima" and observation_pending(now, observation_time):
@@ -189,16 +212,82 @@ def read_main(kind):
     return read_time(path, field)
 
 
-def read_pages(kind, base_url, timeout=15):
-    path, field, _ = KINDS[kind]
-    req = urllib.request.Request(base_url.rstrip("/") + "/" + path,
-                                 headers={"User-Agent": "mi-clima-rosario-freshness-gate",
-                                          "Cache-Control": "no-cache"})
+def _fetch(url, timeout):
+    """(http_status, cuerpo, last_modified). http_status=None si falla la red."""
+    req = urllib.request.Request(url, headers={"User-Agent": "mi-clima-rosario-freshness-gate",
+                                               "Cache-Control": "no-cache"})
     try:
         with urllib.request.urlopen(req, timeout=timeout) as response:
-            return parse_utc(json.loads(response.read(2_000_000)).get(field))
-    except Exception:  # red, HTTP, JSON: la regla de Pages se omite
+            return response.status, response.read(2_000_000), response.headers.get("Last-Modified")
+    except urllib.error.HTTPError as error:
+        return error.code, b"", error.headers.get("Last-Modified") if error.headers else None
+    except Exception:  # red, tiempo agotado, TLS
+        return None, b"", None
+
+
+def _deploy_age(now, last_modified):
+    try:
+        when = email.utils.parsedate_to_datetime(last_modified)
+    except (TypeError, ValueError):
         return None
+    if when is None or when.tzinfo is None:
+        return None
+    age = (now - when).total_seconds() / 60
+    return age if age >= -FUTURE_TOLERANCE else None
+
+
+def classify_json(http_status, body, field, now):
+    """«ok» con hora, «corrupto» o «transporte» para un JSON publicado."""
+    if http_status is None or http_status == 429 or http_status >= 500:
+        return "transporte", None, f"HTTP {http_status}"
+    if http_status == 404:
+        return "corrupto", None, "404: el archivo no está publicado"
+    if http_status != 200:
+        return "transporte", None, f"HTTP {http_status}"
+    if not body.strip():
+        return "corrupto", None, "HTTP 200 con 0 bytes"
+    try:
+        data = json.loads(body)
+    except ValueError:
+        return "corrupto", None, "JSON inválido"
+    when = parse_utc(data.get(field)) if isinstance(data, dict) else None
+    if when is None:
+        return "corrupto", None, f"sin «{field}» válido"
+    if (when - now).total_seconds() / 60 > FUTURE_TOLERANCE:
+        return "corrupto", None, f"«{field}» con hora futura"
+    return "ok", when, "ok"
+
+
+def classify_html(http_status, body):
+    if http_status is None or http_status == 429 or http_status >= 500 or http_status not in (200, 404):
+        return "transporte", f"HTTP {http_status}"
+    if http_status == 404:
+        return "corrupto", "404"
+    if not body.strip():
+        return "corrupto", "HTTP 200 con 0 bytes"
+    if b"</html>" not in body.lower():
+        return "corrupto", "HTML truncado"
+    return "ok", "ok"
+
+
+def read_pages(kind, base_url, now=None, timeout=15):
+    """Lee la copia publicada. Devuelve PagesRead; nunca lanza excepción."""
+    now = now or dt.datetime.now(dt.timezone.utc)
+    path, field, _ = KINDS[kind]
+    base = base_url.rstrip("/") + "/"
+    status, body, last_modified = _fetch(base + path, timeout)
+    state, when, detail = classify_json(status, body, field, now)
+    detail = f"{path}: {detail}"
+    deploy_age = _deploy_age(now, last_modified)
+    if state == "ok" and kind == "clima":
+        for page in PAGES_HTML:
+            h_status, h_body, h_lm = _fetch(base + page, timeout)
+            h_state, h_detail = classify_html(h_status, h_body)
+            if h_state != "ok":
+                state, when, detail = h_state, None, f"{page}: {h_detail}"
+                deploy_age = _deploy_age(now, h_lm) if h_state == "corrupto" else deploy_age
+                break
+    return PagesRead(state, when, deploy_age, detail)
 
 
 def pages_base():
@@ -228,15 +317,18 @@ def main(argv):
         return 0
     kind = argv[2]
     main_time = read_main(kind)
-    pages_time = read_pages(kind, pages_base())
-    if pages_time is None:
-        print("::warning::No se pudo leer la copia publicada en Pages; se evalúa solo main")
+    pages = read_pages(kind, pages_base(), now)
+    problem = pages if pages.state == "corrupto" else None
+    if pages.state == "transporte":
+        print(f"::warning::No se pudo leer la copia publicada en Pages ({pages.detail}); se evalúa solo main")
+    elif problem is not None:
+        print(f"::error::Pages sirve contenido dañado: {pages.detail}")
     observation_time = read_time(*OBSERVATIONS) if kind == "clima" else None
     if mode == "decidir":
-        run, reason, level = decide(kind, now, main_time, pages_time, observation_time)
+        run, reason, level = decide(kind, now, main_time, pages.time, observation_time, problem)
         write_output("ejecutar", run)
     elif mode == "revalidar":
-        run, reason = revalidate(kind, now, main_time, pages_time, observation_time)
+        run, reason = revalidate(kind, now, main_time, pages.time, observation_time, problem)
         level = "error" if broken(now, main_time) else "info"
         write_output("continuar", run)
     else:

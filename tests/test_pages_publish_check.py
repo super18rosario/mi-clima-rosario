@@ -1,0 +1,155 @@
+"""Verificación posterior a la publicación en Pages (sin red)."""
+import io
+import json
+import os
+import pathlib
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "scripts"))
+import pages_publish_check as check
+
+INDEX = b"<!doctype html><html><body>Mi Clima</body></html>"
+LATEST = json.dumps({"collected_at_utc": "2026-12-13T21:01:19Z"}).encode()
+LIGHTNING = json.dumps({"generated_at_utc": "2026-12-13T20:26:58Z"}).encode()
+
+
+class Site:
+    def __init__(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        root = pathlib.Path(self.tmp.name)
+        (root / "data" / "forecast_archive").mkdir(parents=True)
+        (root / "index.html").write_bytes(INDEX)
+        (root / "data" / "latest.json").write_bytes(LATEST)
+        (root / "data" / "lightning.json").write_bytes(LIGHTNING)
+        (root / "data" / "forecast_archive" / "2026-12-01.json").write_bytes(b"{}")  # no crítico
+        (root / "service-worker.js").write_bytes(b"//")
+        self.root = root
+
+
+class Pages:
+    """Sirve, por ronda, lo indicado en `plan` (archivo → lista de (status, cuerpo) por ronda)."""
+
+    def __init__(self, plan, default):
+        self.plan, self.default, self.calls, self.round = plan, default, [], 0
+
+    def fetch(self, url):
+        name = url.split("/sitio/", 1)[1].split("?", 1)[0]
+        self.calls.append(url)
+        rounds = self.plan.get(name)
+        if rounds is None:
+            return 200, self.default[name]
+        return rounds[min(self.round, len(rounds) - 1)]
+
+    def sleep(self, _):
+        self.round += 1
+
+
+def run(plan, **kw):
+    site = Site()
+    default = {"index.html": INDEX, "data/latest.json": LATEST, "data/lightning.json": LIGHTNING}
+    pages = Pages(plan, default)
+    result = check.check(site.root, "https://x.github.io/sitio", fetcher=pages.fetch, sleep=pages.sleep, **kw)
+    return result, pages
+
+
+class CheckTests(unittest.TestCase):
+    def test_critical_files_are_index_and_top_level_data_json(self):
+        site = Site()
+        self.assertEqual(check.critical_files(site.root),
+                         ["index.html", "data/latest.json", "data/lightning.json"])
+
+    def test_identical_site_passes_in_one_round(self):
+        result, pages = run({})
+        self.assertEqual(set(result.values()), {"igual"})
+        self.assertEqual(len(pages.calls), 3 * check.SAMPLES)
+        self.assertEqual(len(set(pages.calls)), len(pages.calls), "cada pedido evita la caché del borde")
+
+    def test_empty_200_is_corruption(self):
+        # 13-dic: HTTP 200 con 0 bytes en index.html y JSON.
+        for name in ("index.html", "data/latest.json"):
+            with self.subTest(name):
+                result, _ = run({name: [(200, b"")]})
+                self.assertEqual(result[name], "corrupto")
+
+    def test_one_bad_sample_of_three_is_enough(self):
+        responses = iter([(200, LATEST), (200, b""), (200, LATEST)] * 10)
+        site = Site()
+        result = check.check(site.root, "https://x/sitio",
+                             fetcher=lambda u: next(responses) if "latest" in u else
+                             (200, INDEX if u.split("/sitio/")[1].startswith("index") else LIGHTNING),
+                             sleep=lambda s: None)
+        self.assertEqual(result["data/latest.json"], "corrupto")
+
+    def test_corruption_dominates_other_samples(self):
+        # Una copia vacía entre fallos de red o versiones viejas sigue siendo daño.
+        for other in ((None, b""), (503, b""), (200, json.dumps({"collected_at_utc": "x"}).encode())):
+            with self.subTest(other):
+                responses = iter([other, (200, b""), other] * check.ROUNDS)
+                site = Site()
+                result = check.check(site.root, "https://x/sitio",
+                                     fetcher=lambda u: next(responses) if "latest" in u else
+                                     (200, INDEX if "index" in u else LIGHTNING),
+                                     sleep=lambda s: None)
+                self.assertEqual(result["data/latest.json"], "corrupto")
+        self.assertEqual(check.worst(["transporte", "propagación"]), "transporte")
+        self.assertEqual(check.worst(["igual", "propagación"]), "propagación")
+
+    def test_invalid_json_truncated_html_and_404_are_corruption(self):
+        result, _ = run({"data/lightning.json": [(200, b'{"generated')],
+                         "index.html": [(200, b"<html><body>cort")],
+                         "data/latest.json": [(404, b"")]})
+        self.assertEqual(set(result.values()), {"corrupto"})
+
+    def test_old_valid_version_is_propagation_then_resolves(self):
+        old = json.dumps({"collected_at_utc": "2026-12-13T18:26:00Z"}).encode()
+        result, pages = run({"data/latest.json": [(200, old), (200, LATEST)]})
+        self.assertEqual(result["data/latest.json"], "igual")
+        self.assertEqual(pages.round, 1)
+        result, _ = run({"data/latest.json": [(200, old)]})
+        self.assertEqual(result["data/latest.json"], "propagación")
+
+    def test_transient_corruption_that_heals_is_not_an_error(self):
+        result, _ = run({"data/latest.json": [(200, b""), (200, LATEST)]})
+        self.assertEqual(result["data/latest.json"], "igual")
+
+    def test_transport_errors_are_not_corruption(self):
+        for status in (None, 429, 500, 503, 403):
+            with self.subTest(status):
+                result, _ = run({"data/latest.json": [(status, b"")]})
+                self.assertEqual(result["data/latest.json"], "transporte")
+
+    def test_rounds_are_bounded(self):
+        _, pages = run({"data/latest.json": [(None, b"")]})
+        self.assertEqual(pages.round, check.ROUNDS - 1)
+        self.assertLessEqual(check.ROUNDS * check.PAUSE, 120, "cabe en el timeout-minutes del paso")
+
+
+class MainTests(unittest.TestCase):
+    def run_main(self, result, page_url="https://x.github.io/sitio/"):
+        env = {"PAGE_URL": page_url} if page_url else {}
+        with patch.dict(os.environ, env, clear=False), patch.object(check, "check", return_value=result), \
+                patch("sys.stdout", new=io.StringIO()) as out:
+            if not page_url:
+                os.environ.pop("PAGE_URL", None)
+            code = check.main(["x", "_publish"])
+        return code, out.getvalue()
+
+    def test_exit_codes(self):
+        code, log = self.run_main({"index.html": "igual", "data/latest.json": "igual"})
+        self.assertEqual(code, 0)
+        self.assertIn("2 archivos idénticos", log)
+        code, log = self.run_main({"index.html": "corrupto", "data/latest.json": "igual"})
+        self.assertEqual(code, 1)
+        self.assertIn("::error::", log)
+        code, log = self.run_main({"index.html": "propagación", "data/latest.json": "transporte"})
+        self.assertEqual(code, 0)
+        self.assertIn("::warning::", log)
+        self.assertEqual(self.run_main({})[0], 1)
+        self.assertEqual(self.run_main({"index.html": "igual"}, page_url="")[0], 1)
+
+
+if __name__ == "__main__":
+    unittest.main()

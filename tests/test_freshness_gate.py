@@ -8,6 +8,7 @@ import pathlib
 import sys
 import tempfile
 import unittest
+import urllib.error
 from unittest.mock import patch
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "scripts"))
@@ -127,6 +128,43 @@ class DecideTests(unittest.TestCase):
             self.assertEqual((in_win[0], in_win[2]), (True, "error"))
             self.assertEqual((out_win[0], out_win[2]), (False, "error"))
 
+    def test_corrupt_pages_republishes_with_per_deploy_backoff(self):
+        # 13-dic: Pages sirvió 200 con 0 bytes. Hace falta republicar aunque
+        # main esté fresco, pero en ventanas según la antigüedad del despliegue
+        # servido (20, 50, 110, 230, ... min), nunca en cada pulso.
+        def bad(age):
+            return gate.PagesRead("corrupto", None, age, "data/lightning.json: HTTP 200 con 0 bytes")
+        main = ago(15)
+        hits = [age for age in range(0, 600) if gate.decide("rayos", NOW, main, None, None, bad(age))[0]]
+        self.assertEqual(hits[:3], [20, 21, 22])
+        self.assertNotIn(10, hits)                 # propagación: primeros 20 min sin actuar
+        self.assertIn(50, hits)
+        self.assertNotIn(80, hits)
+        run, reason, level = gate.decide("rayos", NOW, main, None, None, bad(25))
+        self.assertEqual((run, level), (True, "error"))
+        self.assertIn("0 bytes", reason)
+        # Sin Last-Modified: un intento cada MAX_GAP por hora del día.
+        self.assertTrue(gate.decide("rayos", NOW.replace(hour=14, minute=5), main, None, None, bad(None))[0])
+        self.assertFalse(gate.decide("rayos", NOW.replace(hour=14, minute=45), main, None, None, bad(None))[0])
+
+    def test_corrupt_pages_never_retries_on_consecutive_pulses(self):
+        # Peor caso: cada republicación vuelve a quedar dañada. Con pulsos cada
+        # 10 min durante 12 h, nunca dos intentos seguidos y como máximo 3 por hora.
+        deploy_at, attempts, previous = 0, [], False
+        for minute in range(0, 12 * 60, 10):
+            problem = gate.PagesRead("corrupto", None, minute - deploy_at, "x")
+            run = gate.decide("rayos", NOW, ago(5), None, None, problem)[0]
+            self.assertFalse(run and previous, f"dos intentos seguidos en el minuto {minute}")
+            if run:
+                attempts.append(minute)
+                deploy_at = minute + 2            # el intento publica ~2 min después
+            previous = run
+        for hour in range(12):
+            self.assertLessEqual(sum(hour * 60 <= m < hour * 60 + 60 for m in attempts), 3)
+
+    def test_transport_failure_is_not_treated_as_corruption(self):
+        self.assertFalse(gate.decide("rayos", NOW, ago(15), None, None, None)[0])
+
     def test_rules_are_independent_windows(self):
         # Contraejemplo de ChatGPT: pronóstico viejo FUERA de su ventana no debe
         # tapar a la observación pendiente que SÍ está en ventana.
@@ -167,6 +205,12 @@ class RevalidateTests(unittest.TestCase):
         self.assertTrue(gate.revalidate("rayos", NOW, None, None)[0])       # roto: intentar recuperar
         self.assertTrue(gate.revalidate("rayos", NOW, ago(5), ago(60))[0])  # Pages atrasado
 
+    def test_corrupt_pages_continues_without_windows(self):
+        problem = gate.PagesRead("corrupto", None, 3, "index.html: HTTP 200 con 0 bytes")
+        go, reason = gate.revalidate("rayos", NOW, ago(5), None, None, problem)
+        self.assertTrue(go)
+        self.assertIn("dañado", reason)
+
     def test_clima_continues_for_pending_observation(self):
         self.assertTrue(gate.revalidate("clima", NOW, ago(5), None, None)[0])
         self.assertFalse(gate.revalidate("clima", NOW, ago(5), None, FRESH_OBS)[0])
@@ -194,24 +238,67 @@ class IoTests(unittest.TestCase):
                 self.assertEqual(gate.read_main("rayos").hour, 3)
 
     def test_read_pages_uses_published_path_and_tolerates_errors(self):
-        class R(io.BytesIO):
-            def __enter__(self): return self
-            def __exit__(self, *a): return False
+        now = dt.datetime(2026, 12, 13, 2, 0, tzinfo=dt.timezone.utc)
+        lm = "Sun, 13 Dec 2026 01:30:00 GMT"
         body = json.dumps({"collected_at_utc": "2026-12-13T01:14:55Z"}).encode()
-        with patch("urllib.request.urlopen", return_value=R(body)) as op:
-            self.assertEqual(gate.read_pages("clima", "https://x.github.io/r/").hour, 1)
-        self.assertEqual(op.call_args[0][0].full_url, "https://x.github.io/r/data/latest.json")
-        for exc in (OSError("caída"), TimeoutError(), ValueError("json")):
+        html = b"<!doctype html><html><body>x</body></html>"
+        pages = {"data/latest.json": (200, body, lm), "index.html": (200, html, lm)}
+        with patch.object(gate, "_fetch", side_effect=lambda url, t: pages[url.split("/r/", 1)[1]]) as f:
+            read = gate.read_pages("clima", "https://x.github.io/r/", now)
+        self.assertEqual((read.state, read.time.hour, read.deploy_age), ("ok", 1, 30))
+        self.assertEqual(f.call_args_list[0][0][0], "https://x.github.io/r/data/latest.json")
+        for exc in (OSError("caída"), TimeoutError(), ValueError("x"),
+                    urllib.error.URLError("dns")):
             with patch("urllib.request.urlopen", side_effect=exc):
-                self.assertIsNone(gate.read_pages("clima", "https://x.github.io/r/"))
+                read = gate.read_pages("rayos", "https://x.github.io/r/", now)
+                self.assertEqual((read.state, read.time), ("transporte", None))
 
-    def run_main(self, argv, main_time=None, pages_time=None, obs_time=None):
+    def test_classify_distinguishes_transport_from_corrupt_content(self):
+        now = dt.datetime(2026, 12, 13, 2, 0, tzinfo=dt.timezone.utc)
+        f = "collected_at_utc"
+        ok = json.dumps({f: "2026-12-13T01:14:55Z"}).encode()
+        self.assertEqual(gate.classify_json(200, ok, f, now)[0], "ok")
+        # Transporte: no se puede juzgar → la regla de Pages se omite.
+        for status in (None, 429, 500, 503, 403):
+            self.assertEqual(gate.classify_json(status, b"", f, now)[0], "transporte", status)
+        # Corrupto: lo observado el 13-dic (200 con 0 bytes) y variantes.
+        for status, body in ((200, b""), (200, b"  \n"), (200, b"{trunc"), (200, b"[1]"),
+                             (200, b'{"otro": 1}'), (200, json.dumps({f: "ayer"}).encode()),
+                             (200, json.dumps({f: "2026-12-13T03:00:00Z"}).encode()),  # futura
+                             (404, b"<html>404</html>")):
+            with self.subTest(body=body):
+                self.assertEqual(gate.classify_json(status, body, f, now)[0], "corrupto")
+        self.assertEqual(gate.classify_html(200, b"<html></html>")[0], "ok")
+        self.assertEqual(gate.classify_html(200, b"")[0], "corrupto")
+        self.assertEqual(gate.classify_html(200, b"<html><body>cortad")[0], "corrupto")
+        self.assertEqual(gate.classify_html(None, b"")[0], "transporte")
+        self.assertEqual(gate.classify_html(502, b"")[0], "transporte")
+
+    def test_clima_checks_index_html_and_keeps_its_deploy_age(self):
+        now = dt.datetime(2026, 12, 13, 2, 0, tzinfo=dt.timezone.utc)
+        lm = "Sun, 13 Dec 2026 01:20:00 GMT"
+        body = json.dumps({"collected_at_utc": "2026-12-13T01:14:55Z"}).encode()
+        pages = {"data/latest.json": (200, body, lm), "index.html": (200, b"", lm)}
+        with patch.object(gate, "_fetch", side_effect=lambda url, t: pages[url.split("/r/", 1)[1]]):
+            read = gate.read_pages("clima", "https://x.github.io/r/", now)
+            self.assertEqual((read.state, read.deploy_age), ("corrupto", 40))
+            self.assertIn("index.html", read.detail)
+            pages["index.html"] = (None, b"", None)
+            self.assertEqual(gate.read_pages("clima", "https://x.github.io/r/", now).state, "transporte")
+            # rayos no consulta la portada.
+            pages["data/lightning.json"] = (200, json.dumps({"generated_at_utc": "2026-12-13T01:50:00Z"}).encode(), lm)
+            self.assertEqual(gate.read_pages("rayos", "https://x.github.io/r/", now).state, "ok")
+
+    def run_main(self, argv, main_time=None, pages_time=None, obs_time=None, pages=None):
+        if pages is None:
+            pages = (gate.PagesRead("ok", pages_time, 0, "ok") if pages_time is not None
+                     else gate.PAGES_TRANSPORT)
         with tempfile.TemporaryDirectory() as d:
             out = pathlib.Path(d) / "out"
             env = {"GITHUB_REPOSITORY": "Super18rosario/mi-clima-rosario", "GITHUB_OUTPUT": str(out)}
             with patch.dict(os.environ, env), \
                     patch.object(gate, "read_main", return_value=main_time), \
-                    patch.object(gate, "read_pages", return_value=pages_time) as rp, \
+                    patch.object(gate, "read_pages", return_value=pages) as rp, \
                     patch.object(gate, "read_time", return_value=obs_time), \
                     patch("sys.stdout", new=io.StringIO()) as stdout:
                 os.environ.pop("PAGES_URL", None)
@@ -228,6 +315,12 @@ class IoTests(unittest.TestCase):
         code, out, _, _ = self.run_main(["x", "revalidar", "clima"], main_time=dt.datetime.now(dt.timezone.utc),
                                         obs_time=dt.datetime.now(dt.timezone.utc))
         self.assertEqual((code, out), (0, "continuar=false\n"))
+        bad = gate.PagesRead("corrupto", None, 25, "data/latest.json: HTTP 200 con 0 bytes")
+        code, out, log, _ = self.run_main(["x", "decidir", "clima"], main_time=dt.datetime.now(dt.timezone.utc),
+                                          obs_time=dt.datetime.now(dt.timezone.utc), pages=bad)
+        self.assertEqual((code, out), (0, "ejecutar=true\n"))
+        self.assertIn("::error::Pages sirve contenido dañado", log)
+        self.assertNotIn("::warning::No se pudo leer", log)
         code, out, _, _ = self.run_main(["x", "observacion"], obs_time=None)
         self.assertEqual((code, out), (0, "pendiente=true\npendiente_inia=true\n"))
 

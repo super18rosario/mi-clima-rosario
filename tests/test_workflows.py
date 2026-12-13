@@ -24,6 +24,10 @@ def publish_job(name):
     return text(name).split(f"\n  {PUBLISH_JOB[name]}:\n", 1)[1]
 
 
+VERIFY_IF = ("steps.deployment.outcome == 'success' || steps.deployment_retry.outcome == 'success' || "
+             "steps.comprobar.outputs.publicado == 'true'")
+
+
 def steps_of(source):
     """Pasos del trabajo dado, como bloques de texto que empiezan en «      - »."""
     body = source.split("\n    steps:\n", 1)[1]
@@ -104,7 +108,10 @@ class WorkflowConcurrencyTests(unittest.TestCase):
                     # Pages canceló un despliegue en cola el 13-dic), ni más que su máximo.
                     self.assertEqual(ms, 600000)
                     total_ms += ms
-                self.assertLess(total_ms + 5 * 60000, job_minutes * 60000,
+                verify = steps[-1]
+                self.assertIn("id: verificar", verify)
+                verify_ms = int(re.search(r"timeout-minutes:\s*(\d+)", verify).group(1)) * 60000
+                self.assertLess(total_ms + verify_ms + 5 * 60000, job_minutes * 60000,
                                 "margen de 5 min para los pasos previos")
                 # Entre intentos: solo si hubo fallo, aviso visible, espera y
                 # guardián que impide reintentar sobre un despliegue aún activo.
@@ -120,8 +127,23 @@ class WorkflowConcurrencyTests(unittest.TestCase):
                 # existe también cuando el guardián lo encuentra publicado).
                 self.assertIn("url: ${{ steps.deployment_retry.outputs.page_url || "
                               "steps.deployment.outputs.page_url }}", source)
-                # Ningún otro paso del trabajo queda tras la publicación.
-                self.assertIs(steps[-1], retry)
+                # Tras la publicación solo queda la verificación de lo servido.
+                self.assertIs(steps[-2], retry)
+                self.assertIn("python scripts/pages_publish_check.py _publish", verify)
+                self.assertIn("PAGE_URL: ${{ steps.deployment_retry.outputs.page_url || "
+                              "steps.deployment.outputs.page_url }}", verify)
+                self.assertNotRegex(verify, r"(?m)^\s+continue-on-error:", "un sitio dañado debe fallar")
+                # Control previo: después de guardar los datos y antes de subir.
+                ids = [re.search(r"(?m)^\s+id: (\S+)", st).group(1) if re.search(r"(?m)^\s+id: (\S+)", st)
+                       else st.split("\n", 1)[0] for st in steps]
+                previo = ids.index("previo")
+                self.assertEqual(steps[previo + 1].split("\n", 1)[0], "      - name: Configurar Pages")
+                self.assertTrue(any("git push origin HEAD:main" in st for st in steps[:previo]),
+                                "los datos se guardan antes del control previo")
+                self.assertIn("python scripts/pages_retry_guard.py previo", steps[previo])
+                self.assertNotRegex(steps[previo], r"(?m)^\s+continue-on-error:")
+                for st in steps[previo + 1:previo + 4]:
+                    self.assertIn("steps.previo.outputs.publicar == 'true'", st)
     def test_publishers_gate_rosariosc_pulse_without_new_permissions(self):
         for name, kind, job in (("clima.yml", "clima", "actualizar"), ("rayos.yml", "rayos", "rayos")):
             with self.subTest(name):
@@ -185,7 +207,8 @@ class WorkflowConcurrencyTests(unittest.TestCase):
                         cond_line = re.search(r"(?m)^        if: (.*)$", step).group(1)
                         self.assertTrue(cond_line.startswith(cond)
                                         or cond_line in ("steps.deployment.outcome == 'failure'",
-                                                         "steps.comprobar.outputs.reintentar == 'true'"),
+                                                         "steps.comprobar.outputs.reintentar == 'true'",
+                                                         VERIFY_IF),
                                         cond_line)
 
     def test_pull_request_tests_are_read_only(self):
@@ -225,9 +248,8 @@ def evaluate(expr, ctx):
     return result
 
 
-def simulate_publish(source, first_ok, first_url, fetched, retry_ok=True):
-    """Simula los pasos de publicación con el guardián real (fetch simulado).
-    Devuelve (trabajo_verde, url_del_entorno, reintentó)."""
+def run_guard(argv, fetched):
+    """Ejecuta el main() real de pages_retry_guard con la API simulada."""
     import io
     import os
     import sys
@@ -235,58 +257,139 @@ def simulate_publish(source, first_ok, first_url, fetched, retry_ok=True):
     from unittest.mock import patch
     sys.path.insert(0, str(WF.parents[1] / "scripts"))
     import pages_retry_guard as guard
+    with tempfile.TemporaryDirectory() as d:
+        out = pathlib.Path(d) / "out"
+        env = {"GITHUB_REPOSITORY": "o/r", "GITHUB_SHA": "s", "GITHUB_TOKEN": "t", "GITHUB_OUTPUT": str(out)}
+        with patch.dict(os.environ, env), patch.object(guard, "fetch_status", return_value=fetched), \
+                patch("sys.stdout", new=io.StringIO()):
+            code = guard.main(argv)
+        outputs = dict(line.split("=", 1) for line in out.read_text().split())
+    return {"outcome": "success" if code == 0 else "failure", "outputs": outputs}
 
-    steps = {"deployment": {"outcome": "success" if first_ok else "failure",
-                            "outputs": {"page_url": first_url}}}
-    job_ok = True
-    guard_step = next(s for s in steps_of(source) if "id: comprobar" in s)
-    retry_step = next(s for s in steps_of(source) if "id: deployment_retry" in s)
+
+def simulate_publish(source, pages_api, sha="s", first="succeed", retry="succeed", served="igual",
+                     api_override=None):
+    """Simula la fase de publicación de un workflow con la cola tomada y los
+    datos ya guardados, usando las condiciones «if:» reales del YAML, el
+    guardián real y una API de Pages compartida (pages_api: SHA → estado).
+
+    first/retry: «succeed», un estado final de error, o «sin_despliegue»
+    (falla antes de crear despliegue, p. ej. «No artifacts named github-pages»).
+    served: lo que encontraría la verificación posterior («igual» o «corrupto»).
+    Devuelve dict con: verde, url, desplegó, reintentó, verificó."""
+    job = {s.split("\n", 1)[0]: s for s in steps_of(source)}
+    by_id = {re.search(r"(?m)^\s+id: (\S+)", s).group(1): s for s in job.values()
+             if re.search(r"(?m)^\s+id: (\S+)", s)}
     cond = lambda step: re.search(r"(?m)^\s+if:\s*(.+)$", step).group(1)
-    if evaluate(cond(guard_step), {"steps": steps}):
-        with tempfile.TemporaryDirectory() as d:
-            out = pathlib.Path(d) / "out"
-            env = {"GITHUB_REPOSITORY": "o/r", "GITHUB_SHA": "s", "GITHUB_TOKEN": "t", "GITHUB_OUTPUT": str(out)}
-            with patch.dict(os.environ, env), patch.object(guard, "fetch_status", return_value=fetched), \
-                    patch("sys.stdout", new=io.StringIO()):
-                code = guard.main()
-            outputs = dict(line.split("=", 1) for line in out.read_text().split())
-        steps["comprobar"] = {"outcome": "success" if code == 0 else "failure", "outputs": outputs}
-        job_ok = code == 0
-    retried = bool(job_ok and evaluate(cond(retry_step), {"steps": steps}))
+    steps = {"revalidar": {"outcome": "success", "outputs": {"continuar": "true"}}}
+    ctx = {"steps": steps}
+    api = lambda: api_override or (200, pages_api.get(sha, ""))
+    green, deployed = True, False
+
+    def deploy(step_id, result):
+        nonlocal deployed
+        deployed = True
+        if result == "sin_despliegue":
+            steps[step_id] = {"outcome": "failure", "outputs": {}}
+            return
+        if result == "succeed_sin_confirmar":   # la API dice «succeed», la acción falló al verificar
+            pages_api[sha] = "succeed"
+            steps[step_id] = {"outcome": "failure", "outputs": {"page_url": "https://p/"}}
+            return
+        pages_api[sha] = result
+        steps[step_id] = {"outcome": "success" if result == "succeed" else "failure",
+                          "outputs": {"page_url": "https://p/"}}
+
+    if evaluate(cond(by_id["previo"]), ctx):
+        steps["previo"] = run_guard(["x", "previo"], api())
+        green = steps["previo"]["outcome"] == "success"
+    if green and evaluate(cond(job["      - name: Configurar Pages"]), ctx) \
+            and evaluate(cond(job["      - name: Subir página"]), ctx) \
+            and evaluate(cond(by_id["deployment"]), ctx):
+        deploy("deployment", first)          # continue-on-error: no tumba el trabajo
+    if green and evaluate(cond(by_id["comprobar"]), ctx):
+        steps["comprobar"] = run_guard(["x"], api())
+        green = steps["comprobar"]["outcome"] == "success"
+    retried = bool(green and evaluate(cond(by_id["deployment_retry"]), ctx))
     if retried:
-        steps["deployment_retry"] = {"outcome": "success" if retry_ok else "failure",
-                                     "outputs": {"page_url": "https://retry/"}}
-        job_ok = retry_ok
-    url_expr = re.search(r"url: \$\{\{(.+?)\}\}", source).group(1)
-    return job_ok, evaluate(url_expr, {"steps": steps}), retried
+        deploy("deployment_retry", retry)
+        green = steps["deployment_retry"]["outcome"] == "success"
+    verified = bool(green and evaluate(cond(by_id["verificar"]), ctx))
+    if verified:
+        green = served == "igual"
+    url = evaluate(re.search(r"url: \$\{\{(.+?)\}\}", source).group(1), ctx)
+    return {"verde": green, "url": url, "desplegó": deployed, "reintentó": retried, "verificó": verified}
 
 
 class PublishPathTests(unittest.TestCase):
-    """Caminos completos del intento 1, guardián y reintento, por workflow."""
+    """Caminos completos: control previo, intento 1, guardián, reintento y verificación."""
 
-    def check(self, *args, **kw):
-        return [(name, simulate_publish(text(name), *args, **kw)) for name in ("clima.yml", "rayos.yml")]
+    def check(self, pages_api=None, **kw):
+        return [simulate_publish(text(name), dict(pages_api or {}), **kw) for name in ("clima.yml", "rayos.yml")]
 
-    def test_first_attempt_ok(self):
-        for _, result in self.check(True, "https://p/", None):
-            self.assertEqual(result, (True, "https://p/", False))
+    def test_first_attempt_ok_is_verified(self):
+        for r in self.check():
+            self.assertEqual(r, {"verde": True, "url": "https://p/", "desplegó": True,
+                                 "reintentó": False, "verificó": True})
 
-    def test_no_deployment_created_retries(self):
-        for _, result in self.check(False, "", (200, "")):
-            self.assertEqual(result, (True, "https://retry/", True))
-        for _, result in self.check(False, "", (200, ""), retry_ok=False):
-            self.assertFalse(result[0])
+    def test_success_that_serves_empty_files_fails_explicitly(self):
+        # 13-dic: deploy-pages informó éxito y Pages sirvió archivos de 0 bytes.
+        for r in self.check(served="corrupto"):
+            self.assertEqual((r["verde"], r["verificó"]), (False, True))
 
-    def test_already_published_is_green_with_url(self):
-        # Hallazgo de ChatGPT en #6: el guardián dice «publicado», el reintento
-        # se omite y la URL debe salir del intento 1, no quedar vacía.
-        for _, result in self.check(False, "https://p/", (200, "succeed")):
-            self.assertEqual(result, (True, "https://p/", False))
+    def test_no_deployment_created_retries_and_verifies(self):
+        for r in self.check(first="sin_despliegue"):
+            self.assertEqual((r["verde"], r["reintentó"], r["verificó"], r["url"]), (True, True, True, "https://p/"))
+        for r in self.check(first="sin_despliegue", retry="deployment_failed"):
+            self.assertEqual((r["verde"], r["verificó"]), (False, False))
 
-    def test_final_failure_unknown_or_404_fail_without_retry(self):
-        for fetched in ((200, "deployment_cancelled"), (200, "deployment_queued"), (404, None), (None, None)):
-            for _, result in self.check(False, "https://p/", fetched):
-                self.assertEqual(result[0::2], (False, False))
+    def test_final_failure_is_not_retried_with_same_sha(self):
+        for status in ("deployment_failed", "deployment_cancelled"):
+            for r in self.check(first=status):
+                self.assertEqual((r["verde"], r["reintentó"], r["verificó"]), (False, False, False))
+
+    def test_unknown_api_answer_stops_before_publishing(self):
+        for fetched in ((404, None), (None, None), (500, None)):
+            for r in self.check(api_override=fetched):
+                self.assertEqual((r["verde"], r["desplegó"]), (False, False))
+
+    def test_two_workflows_same_sha_after_previous_failure(self):
+        # Reproduce el 13-dic: rayos y clima del mismo push (mismo SHA). rayos
+        # termina en «deployment_failed»; clima, ya en la cola, NO debe volver a
+        # desplegar ese SHA (entonces quedó «exitoso» con archivos de 0 bytes).
+        api = {}
+        rayos = simulate_publish(text("rayos.yml"), api, sha="ec0e1f1", first="deployment_failed")
+        self.assertEqual((rayos["verde"], rayos["desplegó"], rayos["reintentó"]), (False, True, False))
+        self.assertEqual(api, {"ec0e1f1": "deployment_failed"})
+        clima = simulate_publish(text("clima.yml"), api, sha="ec0e1f1", first="succeed", served="corrupto")
+        self.assertEqual((clima["verde"], clima["desplegó"], clima["verificó"]), (True, False, False))
+        self.assertEqual(api, {"ec0e1f1": "deployment_failed"}, "no se creó un segundo despliegue")
+        # La siguiente ejecución, con otro SHA, publica normalmente.
+        siguiente = simulate_publish(text("clima.yml"), api, sha="e36ff23")
+        self.assertEqual((siguiente["verde"], siguiente["desplegó"], siguiente["verificó"]), (True, True, True))
+
+    def test_same_sha_after_success_is_not_redeployed(self):
+        api = {}
+        first = simulate_publish(text("rayos.yml"), api, sha="abc")
+        second = simulate_publish(text("clima.yml"), api, sha="abc")
+        self.assertEqual((first["desplegó"], second["desplegó"], second["verde"]), (True, False, True))
+
+    def test_negative_control_without_previous_check(self):
+        # Sin el paso «previo», el segundo workflow habría desplegado el mismo SHA.
+        source = text("clima.yml").replace(" && steps.previo.outputs.publicar == 'true'", "")
+        api = {"ec0e1f1": "deployment_failed"}
+        r = simulate_publish(source, api, sha="ec0e1f1", served="corrupto")
+        self.assertTrue(r["desplegó"])
+        self.assertEqual(api["ec0e1f1"], "succeed")
+
+    def test_already_published_is_green_with_url_and_verified(self):
+        # El guardián del reintento encuentra «succeed»: no reintenta, la URL
+        # sale del intento 1 y la página igual se verifica.
+        for r in self.check(first="succeed_sin_confirmar"):
+            self.assertEqual(r, {"verde": True, "url": "https://p/", "desplegó": True,
+                                 "reintentó": False, "verificó": True})
+        for r in self.check(first="succeed_sin_confirmar", served="corrupto"):
+            self.assertFalse(r["verde"])
 
     def test_evaluator_negative_control(self):
         # La expresión anterior dejaba la URL vacía en el camino «publicado».
