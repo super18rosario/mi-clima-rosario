@@ -1,0 +1,248 @@
+name: TEMPORAL - compuerta de frescura contra datos reales (solo rama de Claude)
+# Solo lectura. Ejecuta scripts/freshness_gate.py (v3, aún no en ninguna rama)
+# contra main y Pages reales. Se elimina en el commit siguiente.
+on:
+  push:
+    branches: [claude/stoic-davinci-dc1jh3]
+    paths: ['.github/workflows/temp-compuerta.yml']
+permissions:
+  contents: read
+jobs:
+  compuerta:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - name: Escribir compuerta v3
+        run: |
+          cat > scripts/freshness_gate.py <<'PYEOF'
+          """Frescura de clima.yml / rayos.yml disparados por el pulso de Rosario SC.
+
+          Sin permisos nuevos ni dispatch: solo lee archivos del checkout de main y la
+          copia publicada en Pages. Tres modos:
+
+            decidir <clima|rayos>    Trabajo «decidir» (sin cola, solo lectura). Deja
+                                     pasar el pulso solo si los datos están viejos y la
+                                     antigüedad cae en una ventana de reintento.
+                                     Salida: ejecutar=true|false
+            revalidar <clima|rayos>  Primer paso del trabajo que publica, ya con la cola
+                                     tomada y main actualizado. Repite la evaluación SIN
+                                     ventanas: si otra ejecución ya actualizó, se omite
+                                     el resto. Salida: continuar=true|false
+            observacion              ¿Falta la observación oficial diaria? (clima)
+                                     Salida: pendiente=true|false
+
+          Reglas (minutos):
+            * Dato en main con antigüedad >= UMBRAL (clima 210, rayos 90) → hace falta.
+              En «decidir» solo se intenta si la antigüedad entra en una ventana de
+              WINDOW min que empieza en UMBRAL + 0, 30, 90, 210, 330, ... (huecos 30, 60
+              y luego 120 como máximo). Un fallo no se reintenta cada 10 min.
+            * Main fresco pero Pages atrasado más de PAGES_LAG → hace falta (republica).
+            * Observación diaria (clima): pendiente si observations.json es anterior a
+              la última hora del cron diario (06:23 UTC). Si un pulso reemplazó al cron
+              diario en la cola, o el cron no llegó a ejecutarse, la siguiente ejecución
+              de clima la recupera.
+            * Dato ausente, ilegible o con hora futura → ::error:: en cada pulso y un
+              intento de recuperación cada MAX_GAP min (ventana por hora del día).
+            * Pages inaccesible → se omite esa regla con ::warning::.
+          """
+          import datetime as dt
+          import json
+          import os
+          import pathlib
+          import sys
+          import urllib.request
+
+          ROOT = pathlib.Path(__file__).resolve().parents[1]
+          KINDS = {
+              # archivo, campo de hora, umbral de frescura en minutos
+              "clima": ("data/latest.json", "collected_at_utc", 210),
+              "rayos": ("data/lightning.json", "generated_at_utc", 90),
+          }
+          OBSERVATIONS = ("data/observations.json", "fetched_at_utc")
+          DAILY_UTC = dt.time(6, 23)   # cron '23 6 * * *' de clima.yml
+          PAGES_LAG = 20               # minutos de atraso tolerado entre main y Pages
+          WINDOW = 20                  # ventana de intento: tolera pulsos separados hasta 20 min
+          FIRST_GAP = 30               # primer hueco entre intentos; luego se duplica
+          MAX_GAP = 120                # tope: con datos muy viejos, un intento cada 2 h
+          MAX_OFFSET = 30 * 24 * 60
+          FUTURE_TOLERANCE = 5
+
+
+          def parse_utc(value):
+              if not isinstance(value, str) or not value:
+                  return None
+              try:
+                  when = dt.datetime.fromisoformat(value.replace("Z", "+00:00"))
+              except ValueError:
+                  return None
+              return when if when.tzinfo else None
+
+
+          def attempt_offsets():
+              """0, 30, 90, 210, 330, 450, ... minutos tras el umbral."""
+              offset, gap = 0, FIRST_GAP
+              while offset <= MAX_OFFSET:
+                  yield offset
+                  offset += gap
+                  gap = min(gap * 2, MAX_GAP)
+
+
+          def in_attempt_window(age_min, threshold):
+              return any(threshold + o <= age_min < threshold + o + WINDOW for o in attempt_offsets())
+
+
+          def in_recovery_window(now):
+              """Sin hora de referencia (dato roto): un intento cada MAX_GAP min del día."""
+              minute_of_day = now.hour * 60 + now.minute
+              return minute_of_day % MAX_GAP < WINDOW
+
+
+          def last_daily_due(now):
+              due = dt.datetime.combine(now.date(), DAILY_UTC, tzinfo=dt.timezone.utc)
+              return due if now >= due else due - dt.timedelta(days=1)
+
+
+          def observation_pending(now, fetched_at):
+              """True si la observación diaria no se hizo desde el último 06:23 UTC."""
+              return fetched_at is None or fetched_at < last_daily_due(now)
+
+
+          def broken(now, main_time):
+              return main_time is None or (main_time - now).total_seconds() / 60 > FUTURE_TOLERANCE
+
+
+          def needs_refresh(kind, now, main_time, pages_time):
+              """Evaluación sin ventanas. Devuelve (hace_falta, motivo)."""
+              _, _, threshold = KINDS[kind]
+              if broken(now, main_time):
+                  return True, "dato en main ausente, ilegible o con hora futura"
+              age = (now - main_time).total_seconds() / 60
+              if age >= threshold:
+                  return True, f"dato en main con {age:.0f} min (umbral {threshold})"
+              if pages_time is not None:
+                  lag = (main_time - pages_time).total_seconds() / 60
+                  if lag > PAGES_LAG:
+                      return True, f"Pages atrasado {lag:.0f} min respecto de main"
+              return False, f"datos frescos ({age:.0f} min)"
+
+
+          def decide(kind, now, main_time, pages_time, observation_time=None):
+              """Modo «decidir»: aplica ventanas. Devuelve (ejecutar, motivo, nivel)."""
+              _, _, threshold = KINDS[kind]
+              if broken(now, main_time):
+                  if in_recovery_window(now):
+                      return True, "dato en main ausente o inválido: intento de recuperación", "error"
+                  return False, "dato en main ausente o inválido: esperando ventana de recuperación", "error"
+              age = (now - main_time).total_seconds() / 60
+              if age >= threshold:
+                  if in_attempt_window(age, threshold):
+                      return True, f"dato en main con {age:.0f} min (umbral {threshold})", "info"
+                  return False, f"dato en main con {age:.0f} min; esperando la próxima ventana de reintento", "info"
+              if pages_time is not None and (main_time - pages_time).total_seconds() / 60 > PAGES_LAG:
+                  lag = (main_time - pages_time).total_seconds() / 60
+                  if in_attempt_window(age, PAGES_LAG):
+                      return True, f"Pages atrasado {lag:.0f} min respecto de main", "info"
+                  return False, f"Pages atrasado {lag:.0f} min; esperando la próxima ventana", "info"
+              if kind == "clima" and observation_pending(now, observation_time):
+                  late = (now - last_daily_due(now)).total_seconds() / 60
+                  if in_attempt_window(late, 0):
+                      return True, f"falta la observación diaria ({late:.0f} min de atraso)", "info"
+                  return False, "falta la observación diaria; esperando la próxima ventana", "info"
+              return False, f"datos frescos ({age:.0f} min)", "info"
+
+
+          def revalidate(kind, now, main_time, pages_time, observation_time=None):
+              """Modo «revalidar»: sin ventanas, con main ya actualizado bajo la cola."""
+              needed, reason = needs_refresh(kind, now, main_time, pages_time)
+              if needed:
+                  return True, reason
+              if kind == "clima" and observation_pending(now, observation_time):
+                  return True, "falta la observación diaria"
+              return False, reason + "; otra ejecución ya actualizó"
+
+
+          def read_time(path, field):
+              try:
+                  return parse_utc(json.loads((ROOT / path).read_text(encoding="utf-8")).get(field))
+              except (OSError, ValueError, AttributeError):
+                  return None
+
+
+          def read_main(kind):
+              path, field, _ = KINDS[kind]
+              return read_time(path, field)
+
+
+          def read_pages(kind, base_url, timeout=15):
+              path, field, _ = KINDS[kind]
+              req = urllib.request.Request(base_url.rstrip("/") + "/" + path,
+                                           headers={"User-Agent": "mi-clima-rosario-freshness-gate",
+                                                    "Cache-Control": "no-cache"})
+              try:
+                  with urllib.request.urlopen(req, timeout=timeout) as response:
+                      return parse_utc(json.loads(response.read(2_000_000)).get(field))
+              except Exception:  # red, HTTP, JSON: la regla de Pages se omite
+                  return None
+
+
+          def pages_base():
+              owner, repo = os.environ["GITHUB_REPOSITORY"].split("/", 1)
+              return os.environ.get("PAGES_URL") or f"https://{owner.lower()}.github.io/{repo}/"
+
+
+          def write_output(key, value):
+              with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
+                  out.write(f"{key}={'true' if value else 'false'}\n")
+
+
+          def main(argv):
+              mode = argv[1]
+              now = dt.datetime.now(dt.timezone.utc)
+              if mode == "observacion":
+                  pending = observation_pending(now, read_time(*OBSERVATIONS))
+                  write_output("pendiente", pending)
+                  print("Observación diaria " + ("pendiente" if pending else "al día"))
+                  return 0
+              kind = argv[2]
+              main_time = read_main(kind)
+              pages_time = read_pages(kind, pages_base())
+              if pages_time is None:
+                  print("::warning::No se pudo leer la copia publicada en Pages; se evalúa solo main")
+              observation_time = read_time(*OBSERVATIONS) if kind == "clima" else None
+              if mode == "decidir":
+                  run, reason, level = decide(kind, now, main_time, pages_time, observation_time)
+                  write_output("ejecutar", run)
+              elif mode == "revalidar":
+                  run, reason = revalidate(kind, now, main_time, pages_time, observation_time)
+                  level = "error" if broken(now, main_time) else "info"
+                  write_output("continuar", run)
+              else:
+                  raise SystemExit(f"modo desconocido: {mode}")
+              prefix = "::error::" if level == "error" else ""
+              print(f"{prefix}{'Ejecutar' if run else 'No ejecutar'} ({kind}): {reason}")
+              return 0
+
+
+          if __name__ == "__main__":
+              sys.exit(main(sys.argv))
+
+          PYEOF
+      - name: decidir clima
+        run: python3 scripts/freshness_gate.py decidir clima
+      - name: decidir rayos
+        run: python3 scripts/freshness_gate.py decidir rayos
+      - name: revalidar clima
+        run: python3 scripts/freshness_gate.py revalidar clima
+      - name: revalidar rayos
+        run: python3 scripts/freshness_gate.py revalidar rayos
+      - name: observacion
+        run: python3 scripts/freshness_gate.py observacion
+      - name: Pages accesible y salidas
+        run: |
+          echo "Pages latest.json HTTP $(curl -sS -o /dev/null -w "%{http_code}" https://super18rosario.github.io/mi-clima-rosario/data/latest.json)"
+          cat "$GITHUB_OUTPUT" 2>/dev/null || true
+          python3 -c "import json;[print(f, json.load(open('data/'+f)).get(k)) for f,k in (('latest.json','collected_at_utc'),('lightning.json','generated_at_utc'),('observations.json','fetched_at_utc'))]"
+          date -u
