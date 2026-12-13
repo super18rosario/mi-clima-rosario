@@ -109,8 +109,9 @@ jobs:
         continue-on-error: true
         uses: actions/deploy-pages@v4
         with:
-          # Si vence, deploy-pages cancela su despliegue antes del reintento:
-          # nunca quedan dos despliegues activos a la vez.
+          # Si vence, deploy-pages intenta cancelar su despliegue. Si esa
+          # cancelación falla, el guardián lo detecta (mismo GITHUB_SHA) y no
+          # reintenta. No cubre despliegues de ejecuciones anteriores con otro SHA.
           timeout: 240000
       - name: Comprobar si es seguro reintentar la publicación
         id: comprobar

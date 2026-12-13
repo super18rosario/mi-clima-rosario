@@ -4,8 +4,11 @@ Se ejecuta solo cuando el intento 1 de actions/deploy-pages falló. Consulta el
 estado del despliegue de Pages de esta ejecución (deploy-pages usa GITHUB_SHA
 como versión) y únicamente permite reintentar si no existe despliegue o si el
 existente ya está en un estado final. Si sigue activo o no se puede saber
-(por ejemplo, porque falló su cancelación), no se reintenta: así nunca hay dos
-despliegues activos a la vez, y la ejecución termina en error de forma explícita.
+(por ejemplo, porque falló su cancelación), no se reintenta y la ejecución
+termina en error de forma explícita. Así el reintento no se superpone al
+intento 1 de esta misma ejecución. Límite: solo consulta el despliegue de este
+GITHUB_SHA; no detecta uno que haya quedado activo de una ejecución anterior
+con otro SHA (riesgo que ya existía antes del reintento).
 
 Uso: python scripts/pages_retry_guard.py  (lee GITHUB_REPOSITORY, GITHUB_SHA,
 GITHUB_TOKEN y GITHUB_OUTPUT). Escribe reintentar=true|false en GITHUB_OUTPUT.
