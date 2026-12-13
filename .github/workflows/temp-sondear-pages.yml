@@ -1,0 +1,39 @@
+name: TEMPORAL - sondear estado de despliegues Pages (solo rama de Claude)
+# Solo lectura (GET). Verifica la API que usa scripts/pages_retry_guard.py.
+# Se elimina antes de pedir la revisión final.
+on:
+  push:
+    branches: [claude/stoic-davinci-dc1jh3]
+    paths: ['.github/workflows/temp-sondear-pages.yml']
+permissions:
+  contents: read
+  pages: read
+jobs:
+  sondear:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v4
+      - name: Consultar estados reales
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          python3 - <<'PY'
+          import json, os, sys, urllib.request, urllib.error
+          sys.path.insert(0, "scripts")
+          from pages_retry_guard import fetch_status, decide
+          repo = os.environ["GITHUB_REPOSITORY"]
+          casos = {
+              "despliegue_exitoso_03_17": "1324ab8d5f13ba3e27ccce4d111e415126e33f5d",
+              "run_48708837463_fallo_artefacto": "5ad2b2aca473adc6d337ca2e57f49bcddd23c6b1",
+              "sha_inexistente": "0" * 40,
+          }
+          for nombre, sha in casos.items():
+              http, status = fetch_status(repo, sha, os.environ["GITHUB_TOKEN"])
+              print(nombre, "HTTP", http, "status", status, "->", decide(http, status))
+          # Campos de la respuesta (sin valores) para documentar la semántica.
+          req = urllib.request.Request(f"https://api.github.com/repos/{repo}/pages/deployments/1324ab8d5f13ba3e27ccce4d111e415126e33f5d",
+              headers={"Authorization": "Bearer " + os.environ["GITHUB_TOKEN"], "Accept": "application/vnd.github+json"})
+          with urllib.request.urlopen(req, timeout=20) as r:
+              print("claves de respuesta:", sorted(json.loads(r.read())))
+          PY
