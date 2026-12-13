@@ -25,7 +25,7 @@ jobs:
     timeout-minutes: 30
     environment:
       name: github-pages
-      url: ${{ steps.deployment.outcome == 'success' && steps.deployment.outputs.page_url || steps.deployment_retry.outputs.page_url }}
+      url: ${{ steps.deployment_retry.outputs.page_url || steps.deployment.outputs.page_url }}
     steps:
       - name: Descargar repositorio
         uses: actions/checkout@v4
@@ -116,10 +116,11 @@ jobs:
       - name: Comprobar si es seguro reintentar la publicación
         id: comprobar
         if: steps.deployment.outcome == 'failure'
-        # Solo reintenta si el intento 1 no llegó a crear despliegue. Si terminó
-        # en un estado final, reintentar con el mismo SHA leería ese estado; si
-        # sigue activo o es desconocido podría solaparse: en esos casos no
-        # reintenta y la ejecución termina en error.
+        # Solo reintenta si la API confirma que el intento 1 no llegó a crear
+        # despliegue. Si ya terminó con éxito, termina en verde sin reintentar.
+        # Si terminó en otro estado final, reintentar con el mismo SHA leería
+        # ese estado; si sigue activo, es desconocido o la API falla (404
+        # incluido) podría solaparse: no reintenta y la ejecución termina en error.
         env:
           GITHUB_TOKEN: ${{ github.token }}
         run: |

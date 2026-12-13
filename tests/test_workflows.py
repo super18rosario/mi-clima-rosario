@@ -106,11 +106,11 @@ class WorkflowConcurrencyTests(unittest.TestCase):
                 self.assertLess(guard.index("sleep "), guard.index("python scripts/pages_retry_guard.py"))
                 self.assertIn("GITHUB_TOKEN: ${{ github.token }}", guard)
                 self.assertNotRegex(guard, r"(?m)^\s+continue-on-error:", "si el guardián dice no, el trabajo falla")
-                # La URL del entorno sale del intento que realmente funcionó
-                # (deploy-pages fija page_url aunque luego falle la verificación).
-                self.assertIn("url: ${{ steps.deployment.outcome == 'success' && "
-                              "steps.deployment.outputs.page_url || "
-                              "steps.deployment_retry.outputs.page_url }}", source)
+                # La URL del entorno: la del reintento si corrió; si no, la del
+                # intento 1 (deploy-pages fija page_url antes de verificar, así que
+                # existe también cuando el guardián lo encuentra publicado).
+                self.assertIn("url: ${{ steps.deployment_retry.outputs.page_url || "
+                              "steps.deployment.outputs.page_url }}", source)
                 # Ningún otro paso del trabajo queda tras la publicación.
                 self.assertIs(steps[-1], retry)
 
@@ -119,6 +119,110 @@ class WorkflowConcurrencyTests(unittest.TestCase):
         self.assertIn("pull_request", source)
         self.assertIn("contents: read", source)
         self.assertNotIn("git push", source)
+
+def evaluate(expr, ctx):
+    """Evalúa el subconjunto de expresiones de Actions que usan estos pasos:
+    contextos steps.*, literales '...', ==, && y || (semántica de JavaScript:
+    devuelven un operando; la cadena vacía es falsa)."""
+    def atom(token):
+        if token.startswith("'"):
+            return token.strip("'")
+        value = ctx
+        for part in token.split("."):
+            value = value.get(part, {}) if isinstance(value, dict) else ""
+        return value if isinstance(value, str) else ""
+
+    def compare(part):
+        if "==" in part:
+            left, right = (atom(x.strip()) for x in part.split("=="))
+            return left == right
+        return atom(part.strip())
+
+    result = None
+    for alternative in expr.split("||"):
+        value = None
+        for part in alternative.split("&&"):
+            value = compare(part)
+            if not value:
+                break
+        result = value
+        if value:
+            return value
+    return result
+
+
+def simulate_publish(source, first_ok, first_url, fetched, retry_ok=True):
+    """Simula los pasos de publicación con el guardián real (fetch simulado).
+    Devuelve (trabajo_verde, url_del_entorno, reintentó)."""
+    import io
+    import os
+    import sys
+    import tempfile
+    from unittest.mock import patch
+    sys.path.insert(0, str(WF.parents[1] / "scripts"))
+    import pages_retry_guard as guard
+
+    steps = {"deployment": {"outcome": "success" if first_ok else "failure",
+                            "outputs": {"page_url": first_url}}}
+    job_ok = True
+    guard_step = next(s for s in steps_of(source) if "id: comprobar" in s)
+    retry_step = next(s for s in steps_of(source) if "id: deployment_retry" in s)
+    cond = lambda step: re.search(r"(?m)^\s+if:\s*(.+)$", step).group(1)
+    if evaluate(cond(guard_step), {"steps": steps}):
+        with tempfile.TemporaryDirectory() as d:
+            out = pathlib.Path(d) / "out"
+            env = {"GITHUB_REPOSITORY": "o/r", "GITHUB_SHA": "s", "GITHUB_TOKEN": "t", "GITHUB_OUTPUT": str(out)}
+            with patch.dict(os.environ, env), patch.object(guard, "fetch_status", return_value=fetched), \
+                    patch("sys.stdout", new=io.StringIO()):
+                code = guard.main()
+            outputs = dict(line.split("=", 1) for line in out.read_text().split())
+        steps["comprobar"] = {"outcome": "success" if code == 0 else "failure", "outputs": outputs}
+        job_ok = code == 0
+    retried = bool(job_ok and evaluate(cond(retry_step), {"steps": steps}))
+    if retried:
+        steps["deployment_retry"] = {"outcome": "success" if retry_ok else "failure",
+                                     "outputs": {"page_url": "https://retry/"}}
+        job_ok = retry_ok
+    url_expr = re.search(r"url: \$\{\{(.+?)\}\}", source).group(1)
+    return job_ok, evaluate(url_expr, {"steps": steps}), retried
+
+
+class PublishPathTests(unittest.TestCase):
+    """Caminos completos del intento 1, guardián y reintento, por workflow."""
+
+    def check(self, *args, **kw):
+        return [(name, simulate_publish(text(name), *args, **kw)) for name in ("clima.yml", "rayos.yml")]
+
+    def test_first_attempt_ok(self):
+        for _, result in self.check(True, "https://p/", None):
+            self.assertEqual(result, (True, "https://p/", False))
+
+    def test_no_deployment_created_retries(self):
+        for _, result in self.check(False, "", (200, "")):
+            self.assertEqual(result, (True, "https://retry/", True))
+        for _, result in self.check(False, "", (200, ""), retry_ok=False):
+            self.assertFalse(result[0])
+
+    def test_already_published_is_green_with_url(self):
+        # Hallazgo de ChatGPT en #6: el guardián dice «publicado», el reintento
+        # se omite y la URL debe salir del intento 1, no quedar vacía.
+        for _, result in self.check(False, "https://p/", (200, "succeed")):
+            self.assertEqual(result, (True, "https://p/", False))
+
+    def test_final_failure_unknown_or_404_fail_without_retry(self):
+        for fetched in ((200, "deployment_cancelled"), (200, "deployment_queued"), (404, None), (None, None)):
+            for _, result in self.check(False, "https://p/", fetched):
+                self.assertEqual(result[0::2], (False, False))
+
+    def test_evaluator_negative_control(self):
+        # La expresión anterior dejaba la URL vacía en el camino «publicado».
+        old = ("steps.deployment.outcome == 'success' && steps.deployment.outputs.page_url || "
+               "steps.deployment_retry.outputs.page_url")
+        ctx = {"steps": {"deployment": {"outcome": "failure", "outputs": {"page_url": "https://p/"}},
+                         "comprobar": {"outputs": {"reintentar": "false"}}}}
+        self.assertEqual(evaluate(old, ctx), "")
+        self.assertEqual(evaluate("steps.comprobar.outputs.reintentar == 'true'", ctx), False)
+
 
 if __name__ == "__main__":
     unittest.main()

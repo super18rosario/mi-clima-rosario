@@ -2,11 +2,12 @@
 
 Se ejecuta solo cuando el intento 1 de actions/deploy-pages falló. Consulta el
 estado del despliegue de Pages de esta ejecución (deploy-pages usa GITHUB_SHA
-como versión) y únicamente permite reintentar si no existe despliegue o si el
-existente ya está en un estado final. Si sigue activo o no se puede saber
-(por ejemplo, porque falló su cancelación), no se reintenta y la ejecución
-termina en error de forma explícita. Así el reintento no se superpone al
-intento 1 de esta misma ejecución. Límite: solo consulta el despliegue de este
+como versión) y únicamente permite reintentar si la API confirma que no existe
+despliegue (HTTP 200 con status vacío). Si ya terminó con éxito, no reintenta
+y no da error. En cualquier otro caso (estado final fallido, activo,
+desconocido, 404 o error de API) no se reintenta y la ejecución termina en
+error de forma explícita. Así el reintento no se superpone al intento 1 de
+esta misma ejecución. Límite: solo consulta el despliegue de este
 GITHUB_SHA; no detecta uno que haya quedado activo de una ejecución anterior
 con otro SHA (riesgo que ya existía antes del reintento). Solo se reintenta si
 el intento 1 no llegó a crear despliegue: con un estado final del mismo SHA,
@@ -44,9 +45,11 @@ def decide(http_status, pages_status):
     se reintenta. Ante cualquier duda, no reintentar.
     """
     # Verificado en Actions (ejecución 49128822949): para una versión sin
-    # despliegue la API responde HTTP 200 con status "" (cadena vacía), no 404.
-    # Se aceptan ambas formas. Un status ausente (None) no se da por vacío.
-    if http_status == 404 or (http_status == 200 and pages_status == ""):
+    # despliegue la API responde HTTP 200 con status "" (cadena vacía). Solo esa
+    # forma comprobada permite reintentar: un 404 también puede significar falta
+    # de acceso, así que se trata como estado desconocido. Un status ausente
+    # (None) no se da por vacío.
+    if http_status == 200 and pages_status == "":
         return "reintentar", "no existe despliegue de Pages para esta versión (falló antes de crearse)"
     if http_status == 200 and pages_status == "succeed":
         return "publicado", "el despliegue de esta versión terminó con éxito; no hace falta reintentar"

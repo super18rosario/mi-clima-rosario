@@ -16,7 +16,13 @@ class DecideTests(unittest.TestCase):
     def test_no_deployment_allows_retry(self):
         # Respuesta real observada en Actions para una versión sin despliegue.
         self.assertEqual(guard.decide(200, "")[0], "reintentar")
-        self.assertEqual(guard.decide(404, None)[0], "reintentar")
+
+    def test_404_is_not_taken_as_missing_deployment(self):
+        # Un 404 también puede ser falta de acceso: solo el 200 vacío comprobado
+        # en Actions (49128822949) permite reintentar.
+        decision, reason = guard.decide(404, None)
+        self.assertEqual(decision, "detener")
+        self.assertIn("HTTP 404", reason)
 
     def test_succeeded_deployment_needs_no_retry(self):
         self.assertEqual(guard.decide(200, "succeed")[0], "publicado")
@@ -40,7 +46,7 @@ class DecideTests(unittest.TestCase):
                 self.assertIn("solaparse", reason)
 
     def test_api_errors_block_retry(self):
-        for http in (None, 401, 403, 500, 502):
+        for http in (None, 401, 403, 404, 500, 502):
             with self.subTest(http):
                 self.assertEqual(guard.decide(http, None)[0], "detener")
 
@@ -87,6 +93,8 @@ class MainTests(unittest.TestCase):
         self.assertEqual((code, out), (1, "reintentar=false\n"))
         self.assertIn("::error::", log)
         code, out, _ = self.run_main((None, None))
+        self.assertEqual((code, out), (1, "reintentar=false\n"))
+        code, out, _ = self.run_main((404, None))
         self.assertEqual((code, out), (1, "reintentar=false\n"))
         code, out, log = self.run_main((200, "deployment_cancelled"))
         self.assertEqual((code, out), (1, "reintentar=false\n"))
