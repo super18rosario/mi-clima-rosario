@@ -1,0 +1,42 @@
+name: TEMPORAL - simular reintento de publicación (solo rama de Claude)
+# Solo lectura. Reproduce la lógica de pasos de clima.yml/rayos.yml con un
+# despliegue falso para comprobar la semántica real de GitHub Actions.
+# Se elimina antes de abrir el Pull Request.
+on:
+  push:
+    branches: [claude/stoic-davinci-dc1jh3]
+    paths: ['.github/workflows/temp-simular-reintento.yml']
+permissions:
+  contents: read
+jobs:
+  simular:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    strategy:
+      fail-fast: false
+      matrix:
+        caso: [primero-ok, primero-falla-reintento-ok, ambos-fallan]
+    steps:
+      - name: Publicar página (intento 1)
+        id: deployment
+        continue-on-error: true
+        run: |
+          # Igual que deploy-pages: fija page_url y luego puede fallar.
+          echo "page_url=https://intento-1.invalid/" >> "$GITHUB_OUTPUT"
+          [ "${{ matrix.caso }}" = primero-ok ]
+      - name: Esperar antes de reintentar la publicación
+        if: steps.deployment.outcome == 'failure'
+        run: |
+          echo "::warning::Publicación en Pages falló en el intento 1; reintentando en 30 s"
+          sleep 1
+      - name: Publicar página (intento 2)
+        id: deployment_retry
+        if: steps.deployment.outcome == 'failure'
+        run: |
+          echo "page_url=https://intento-2.invalid/" >> "$GITHUB_OUTPUT"
+          [ "${{ matrix.caso }}" = primero-falla-reintento-ok ]
+      - name: Evidencia
+        if: always()
+        run: |
+          echo "caso=${{ matrix.caso }} intento1=${{ steps.deployment.outcome }}/${{ steps.deployment.conclusion }} intento2=${{ steps.deployment_retry.outcome || 'skipped' }}"
+          echo "URL_ENTORNO=${{ steps.deployment.outcome == 'success' && steps.deployment.outputs.page_url || steps.deployment_retry.outputs.page_url }}"

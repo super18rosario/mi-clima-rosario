@@ -25,10 +25,10 @@ concurrency:
 jobs:
   rayos:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     environment:
       name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
+      url: ${{ steps.deployment.outcome == 'success' && steps.deployment.outputs.page_url || steps.deployment_retry.outputs.page_url }}
     steps:
       - name: Descargar repositorio
         uses: actions/checkout@v4
@@ -95,6 +95,27 @@ jobs:
         uses: actions/upload-pages-artifact@v3
         with:
           path: _publish
-      - name: Publicar página
-        uses: actions/deploy-pages@v4
+      - name: Publicar página (intento 1)
         id: deployment
+        # Errores transitorios observados de Pages: «No artifacts named
+        # "github-pages" were found» justo después de subir el artefacto y
+        # «Deployment failed, try again later». Un fallo aquí no detiene el
+        # trabajo: se reintenta una sola vez y el reintento decide el resultado.
+        continue-on-error: true
+        uses: actions/deploy-pages@v4
+        with:
+          # Si vence, deploy-pages cancela su despliegue antes del reintento:
+          # nunca quedan dos despliegues activos a la vez.
+          timeout: 240000
+      - name: Esperar antes de reintentar la publicación
+        if: steps.deployment.outcome == 'failure'
+        run: |
+          echo "::warning::Publicación en Pages falló en el intento 1; reintentando en 30 s"
+          sleep 30
+      - name: Publicar página (intento 2)
+        id: deployment_retry
+        if: steps.deployment.outcome == 'failure'
+        # Sin continue-on-error: si también falla, el trabajo termina en error.
+        uses: actions/deploy-pages@v4
+        with:
+          timeout: 240000

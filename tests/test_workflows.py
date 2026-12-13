@@ -15,6 +15,12 @@ def group(source):
     return match.group(1) if match else None
 
 
+def steps_of(source):
+    """Pasos del único trabajo, como bloques de texto que empiezan en «      - »."""
+    body = source.split("\n    steps:\n", 1)[1]
+    return ["      - " + s for s in re.split(r"^      - ", body, flags=re.M)[1:]]
+
+
 class WorkflowConcurrencyTests(unittest.TestCase):
     def test_only_clima_and_rayos_deploy_pages_in_one_group(self):
         deployers = sorted(p.name for p in WF.glob("*.yml") if "deploy-pages" in p.read_text(encoding="utf-8"))
@@ -62,6 +68,43 @@ class WorkflowConcurrencyTests(unittest.TestCase):
         self.assertNotIn("deploy-pages", source)
         self.assertNotIn("secrets.", source)
         self.assertIn("fetch-depth: 0", source)
+
+    def test_publishers_retry_pages_deploy_once_and_fail_explicitly(self):
+        for name in ("clima.yml", "rayos.yml"):
+            with self.subTest(name):
+                source = text(name)
+                steps = steps_of(source)
+                deploys = [s for s in steps if "uses: actions/deploy-pages@" in s]
+                self.assertEqual(len(deploys), 2, "un intento y un solo reintento")
+                first, retry = deploys
+                self.assertIn("id: deployment\n", first)
+                self.assertRegex(first, r"continue-on-error:\s*true")
+                # El reintento solo corre si falló el primero y su fallo NO se oculta.
+                self.assertIn("id: deployment_retry", retry)
+                self.assertIn("if: steps.deployment.outcome == 'failure'", retry)
+                self.assertNotRegex(retry, r"(?m)^\s+continue-on-error:", "un fallo final debe fallar el trabajo")
+                # Cada intento vence antes que el trabajo y cancela su propio
+                # despliegue: 2 x 4 min + 30 s de espera < timeout-minutes.
+                job_minutes = int(re.search(r"timeout-minutes:\s*(\d+)", source).group(1))
+                total_ms = 30000
+                for step in deploys:
+                    ms = int(re.search(r"timeout:\s*(\d+)", step).group(1))
+                    self.assertLessEqual(ms, 300000)
+                    total_ms += ms
+                self.assertLess(total_ms + 5 * 60000, job_minutes * 60000,
+                                "margen de 5 min para los pasos previos")
+                # Espera entre intentos, solo si hubo fallo, y visible como aviso.
+                wait = steps[steps.index(retry) - 1]
+                self.assertIn("if: steps.deployment.outcome == 'failure'", wait)
+                self.assertIn("::warning::", wait)
+                self.assertIn("sleep ", wait)
+                # La URL del entorno sale del intento que realmente funcionó
+                # (deploy-pages fija page_url aunque luego falle la verificación).
+                self.assertIn("url: ${{ steps.deployment.outcome == 'success' && "
+                              "steps.deployment.outputs.page_url || "
+                              "steps.deployment_retry.outputs.page_url }}", source)
+                # Ningún otro paso del trabajo queda tras la publicación.
+                self.assertIs(steps[-1], retry)
 
     def test_pull_request_tests_are_read_only(self):
         source = text("pruebas.yml")
