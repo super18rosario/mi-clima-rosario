@@ -1,0 +1,87 @@
+"""Guardián del reintento de publicación en Pages (sin red)."""
+import io
+import os
+import pathlib
+import sys
+import tempfile
+import unittest
+import urllib.error
+from unittest.mock import patch
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "scripts"))
+import pages_retry_guard as guard
+
+
+class DecideTests(unittest.TestCase):
+    def test_no_deployment_allows_retry(self):
+        # Respuesta real observada en Actions para una versión sin despliegue.
+        self.assertTrue(guard.decide(200, "")[0])
+        self.assertTrue(guard.decide(404, None)[0])
+
+    def test_final_states_allow_retry(self):
+        for status in ("succeed", "deployment_failed", "deployment_cancelled", "deployment_lost",
+                       "deployment_perms_error", "deployment_content_failed"):
+            with self.subTest(status):
+                self.assertTrue(guard.decide(200, status)[0])
+
+    def test_active_or_unknown_states_block_retry(self):
+        for status in ("deployment_queued", "deployment_in_progress", "syncing_files",
+                       "updating_pages", "deployment_attempt_error", "algo_nuevo", None):
+            with self.subTest(status):
+                retry, reason = guard.decide(200, status)
+                self.assertFalse(retry)
+                self.assertIn("solaparse", reason)
+
+    def test_api_errors_block_retry(self):
+        for http in (None, 401, 403, 500, 502):
+            with self.subTest(http):
+                self.assertFalse(guard.decide(http, None)[0])
+
+
+class FetchTests(unittest.TestCase):
+    def test_reads_status_and_uses_sha_and_token(self):
+        class R(io.BytesIO):
+            status = 200
+            def __enter__(self): return self
+            def __exit__(self, *a): return False
+        with patch("urllib.request.urlopen", return_value=R(b'{"status": "succeed"}')) as op:
+            self.assertEqual(guard.fetch_status("o/r", "abc", "tk"), (200, "succeed"))
+        req = op.call_args[0][0]
+        self.assertEqual(req.full_url, "https://api.github.com/repos/o/r/pages/deployments/abc")
+        self.assertEqual(req.get_header("Authorization"), "Bearer tk")
+
+    def test_http_and_network_errors(self):
+        err = urllib.error.HTTPError("u", 503, "x", {}, None)
+        with patch("urllib.request.urlopen", side_effect=err):
+            self.assertEqual(guard.fetch_status("o/r", "s", "t"), (503, None))
+        with patch("urllib.request.urlopen", side_effect=urllib.error.URLError("caída")):
+            self.assertEqual(guard.fetch_status("o/r", "s", "t"), (None, None))
+        with patch("urllib.request.urlopen", side_effect=TimeoutError()):
+            self.assertEqual(guard.fetch_status("o/r", "s", "t"), (None, None))
+
+
+class MainTests(unittest.TestCase):
+    def run_main(self, fetched):
+        with tempfile.TemporaryDirectory() as d:
+            out = pathlib.Path(d) / "out"
+            env = {"GITHUB_REPOSITORY": "o/r", "GITHUB_SHA": "s", "GITHUB_TOKEN": "t", "GITHUB_OUTPUT": str(out)}
+            with patch.dict(os.environ, env), patch.object(guard, "fetch_status", return_value=fetched), \
+                    patch("sys.stdout", new=io.StringIO()) as stdout:
+                code = guard.main()
+            return code, out.read_text(), stdout.getvalue()
+
+    def test_retry_path_succeeds_with_warning(self):
+        code, out, log = self.run_main((200, ""))
+        self.assertEqual((code, out), (0, "reintentar=true\n"))
+        self.assertIn("::warning::", log)
+
+    def test_blocked_path_fails_explicitly(self):
+        code, out, log = self.run_main((200, "deployment_in_progress"))
+        self.assertEqual((code, out), (1, "reintentar=false\n"))
+        self.assertIn("::error::", log)
+        code, out, _ = self.run_main((None, None))
+        self.assertEqual((code, out), (1, "reintentar=false\n"))
+
+
+if __name__ == "__main__":
+    unittest.main()
