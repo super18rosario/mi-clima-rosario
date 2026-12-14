@@ -24,3 +24,5 @@ jobs:
           node --check /tmp/mi-clima-ui.js
       - name: Selector de máximas y mínimas
         run: node tests/test_temperature_choice.cjs
+      - name: Resistencia del cliente ante archivos vacíos de Pages
+        run: node tests/test_client_resilience.cjs
