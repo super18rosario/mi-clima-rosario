@@ -1,0 +1,11 @@
+https://catalogodatos.gub.uy/dataset/inia-precipitacion-temps-extremas-le
+https://gda.spymovil.com/
+https://gpm.nasa.gov/data/imerg
+https://open-meteo.com/
+https://worldview.earthdata.nasa.gov/
+https://www.inumet.gub.uy/tiempo/estaciones-meteorologicas-automaticas
+https://www.star.nesdis.noaa.gov/GOES/sector_band.php?band=09&length=12&sat=G19&sector=ssa
+https://www.star.nesdis.noaa.gov/GOES/sector_band.php?band=13&length=12&sat=G19&sector=ssa
+https://www.star.nesdis.noaa.gov/GOES/sector_band.php?band=EXTENT3&length=12&sat=G19&sector=ssa
+https://www.star.nesdis.noaa.gov/GOES/sector_band.php?band=GEOCOLOR&length=12&sat=G19&sector=ssa
+https://zoom.earth/places/uruguay/rosario/

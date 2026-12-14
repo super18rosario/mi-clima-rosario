@@ -1,4 +1,4 @@
-name: TEMPORAL - frescura publicada frente a main (solo lectura, rama de Claude)
+name: TEMPORAL - verificación de producción tras PR 8 (solo lectura, rama de Claude)
 on:
   push:
     branches: ['claude/sonda-frescura-1797194073']
@@ -7,34 +7,34 @@ permissions:
 jobs:
   sonda:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 15
+    env:
+      SITE: https://super18rosario.github.io/mi-clima-rosario
+      DEPLOYED: 3f777159bc00f0a3617b2d1835f4c928b8b12138
     steps:
-      - name: Estado de GitHub Pages (githubstatus.com)
+      - uses: actions/checkout@v4
+      - name: Código publicado
+        run: |
+          curl -fsS "$SITE/index.html?c=$RANDOM" | grep -c "DATA_REQUIRED" | sed 's/^/index.html con DATA_REQUIRED: /'
+          curl -fsS "$SITE/service-worker.js?c=$RANDOM" | grep -c "validPage" | sed 's/^/service-worker.js con validPage: /'
+      - name: Integridad (20 pedidos por archivo, contra el commit publicado)
         shell: bash
         run: |
-          curl -fsS https://www.githubstatus.com/api/v2/components.json | jq -r '.components[]|select(.name|test("Pages|Actions"))|.name+": "+.status' || true
-          curl -fsS https://www.githubstatus.com/api/v2/incidents.json | jq -r '.incidents[:6][]|.created_at+" | "+.status+" | "+.name+" | "+([.components[]?.name]|join(","))' || true
-      - name: Muestreo de archivos publicados (20 pedidos por archivo)
-        shell: bash
-        run: |
-          base=https://super18rosario.github.io/mi-clima-rosario
-          for f in index.html data/latest.json data/lightning.json data/rosariosc.json data/current_station.json data/observations.json data/skill.json data/skill_rosariosc.json data/archive_index.json data/inia_la_estanzuela.json; do
+          raw=https://raw.githubusercontent.com/super18rosario/mi-clima-rosario/$DEPLOYED
+          for f in index.html service-worker.js manifest.webmanifest data/archive_index.json data/current_station.json data/latest.json data/lightning.json data/observations.json data/pasos-publicos.json data/rosariosc.json data/skill.json data/skill_rosariosc.json; do
+            want=$(curl -fsS "$raw/$f" | sha256sum | cut -c1-12)
             res=""
             for k in $(seq 1 20); do
-              r=$(curl -sS -o /dev/null -w "%{http_code}:%{size_download}:%header{etag}" "$base/$f?m=$RANDOM$k")
-              res="$res $r"
+              got=$(curl -sS "$SITE/$f?m=$RANDOM$k" -o /tmp/b -w "%{http_code}"); h=$(sha256sum </tmp/b | cut -c1-12); s=$(stat -c %s /tmp/b)
+              if [ "$h" = "$want" ]; then res="$res igual"; elif [ "$s" = 0 ]; then res="$res VACIO:$got"; else res="$res DISTINTO:$got:$s"; fi
             done
             echo "$f =>$(echo $res | tr ' ' '\n' | sort | uniq -c | tr '\n' ' ')"
           done
-      - name: Comparar JSON publicados con main
-        shell: bash
+      - name: Enlaces externos (satélites y fuentes)
         run: |
-          base=https://super18rosario.github.io/mi-clima-rosario/data
-          raw=https://raw.githubusercontent.com/super18rosario/mi-clima-rosario/main/data
-          for pair in latest.json:collected_at_utc lightning.json:generated_at_utc; do
-            f=${pair%%:*}; k=${pair##*:}
-            pub=$(curl -fsS "$base/$f?t=$RANDOM" | jq -r ".$k")
-            m=$(curl -fsS "$raw/$f" | jq -r ".$k")
-            echo "$f $k publicado=$pub main=$m"
-          done
-          echo "ahora=$(date -u +%FT%TZ)"
+          while read -r u; do echo "$(curl -sS -o /dev/null -L --max-time 20 -w '%{http_code}' "$u") $u"; done < sonda/links.txt
+      - name: Navegador real (celular y computadora)
+        run: |
+          npm install --no-save --no-audit --no-fund playwright@1.66.0 >/dev/null
+          npx playwright install --with-deps chromium >/dev/null
+          node sonda/navegador.cjs
