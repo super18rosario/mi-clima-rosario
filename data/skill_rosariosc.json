@@ -181,8 +181,8 @@
     ]
   },
   "history_from_utc": "2026-11-21T12:40:36Z",
-  "history_readings": 3224,
-  "history_to_utc": "2026-12-14T15:09:59Z",
+  "history_readings": 3246,
+  "history_to_utc": "2026-12-14T18:49:59Z",
   "issue_local_times": {
     "2026-11-23": {
       "aifs": "08:34",
@@ -314,16 +314,16 @@
   "models": {
     "aifs": {
       "hourly": {
-        "bias_c": -0.75,
-        "mae_c": 1.65,
-        "n": 445,
-        "rmse_c": 2.2
+        "bias_c": -0.77,
+        "mae_c": 1.67,
+        "n": 448,
+        "rmse_c": 2.22
       },
       "hourly_bias_by_period_c": {
         "madrugada": 0.09,
         "mañana": -0.6,
         "noche": -0.59,
-        "tarde": -1.93
+        "tarde": -1.98
       },
       "tmax": {
         "bias_c": -2.56,
@@ -340,16 +340,16 @@
     },
     "ecmwf": {
       "hourly": {
-        "bias_c": -1.16,
-        "mae_c": 1.74,
-        "n": 421,
-        "rmse_c": 2.29
+        "bias_c": -1.19,
+        "mae_c": 1.77,
+        "n": 424,
+        "rmse_c": 2.34
       },
       "hourly_bias_by_period_c": {
         "madrugada": -0.15,
         "mañana": -1.35,
         "noche": -1.18,
-        "tarde": -1.99
+        "tarde": -2.09
       },
       "tmax": {
         "bias_c": -2.77,
@@ -367,15 +367,15 @@
     "gfs": {
       "hourly": {
         "bias_c": -1.25,
-        "mae_c": 1.73,
-        "n": 445,
+        "mae_c": 1.72,
+        "n": 448,
         "rmse_c": 2.13
       },
       "hourly_bias_by_period_c": {
         "madrugada": -0.86,
         "mañana": -1.38,
         "noche": -1.77,
-        "tarde": -1.01
+        "tarde": -0.99
       },
       "tmax": {
         "bias_c": -1.19,
@@ -392,16 +392,16 @@
     },
     "icon": {
       "hourly": {
-        "bias_c": -0.79,
-        "mae_c": 1.32,
-        "n": 445,
-        "rmse_c": 1.8
+        "bias_c": -0.82,
+        "mae_c": 1.35,
+        "n": 448,
+        "rmse_c": 1.85
       },
       "hourly_bias_by_period_c": {
         "madrugada": 0.13,
         "mañana": -1.37,
         "noche": -0.58,
-        "tarde": -1.36
+        "tarde": -1.46
       },
       "tmax": {
         "bias_c": -1.97,
