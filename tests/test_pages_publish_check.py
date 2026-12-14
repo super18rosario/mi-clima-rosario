@@ -124,18 +124,62 @@ class CheckTests(unittest.TestCase):
     def test_rounds_are_bounded(self):
         _, pages = run({"data/latest.json": [(None, b"")]})
         self.assertEqual(pages.round, check.ROUNDS - 1)
-        self.assertLessEqual(check.ROUNDS * check.PAUSE, 120, "cabe en el timeout-minutes del paso")
+
+    def test_valid_but_different_in_every_round_is_not_verified(self):
+        # Hallazgo de ChatGPT: contenido válido pero distinto del artefacto
+        # durante todas las rondas no puede quedar como éxito.
+        old = json.dumps({"collected_at_utc": "2026-12-13T18:26:00Z"}).encode()
+        result, pages = run({"data/latest.json": [(200, old)]})
+        self.assertEqual(pages.round, check.ROUNDS - 1)
+        self.assertEqual(result["data/latest.json"], "propagación")
+        self.assertEqual(check.verdict(result), "no_verificada")
+        result, _ = run({"data/latest.json": [(None, b"")]})
+        self.assertEqual(check.verdict(result), "no_verificada")
+        self.assertEqual(check.verdict({"a": "igual"}), "ok")
+        self.assertEqual(check.verdict({"a": "corrupto", "b": "propagación"}), "danada")
+        self.assertEqual(check.verdict({}), "danada")
+
+    def test_total_time_is_bounded_including_slow_requests(self):
+        # Hallazgo de ChatGPT: contar los pedidos secuenciales, no solo las pausas.
+        clock = [0.0]
+        def slow(url):
+            clock[0] += check.TIMEOUT                # cada pedido agota su timeout
+            return None, b""
+        site = Site()
+        many = site.root / "data"
+        for i in range(30):
+            (many / f"extra{i:02d}.json").write_text("{}")
+        result = check.check(site.root, "https://x/sitio", fetcher=slow,
+                             sleep=lambda s: clock.__setitem__(0, clock[0] + s), clock=lambda: clock[0])
+        self.assertLessEqual(clock[0], check.DEADLINE + check.TIMEOUT)
+        self.assertEqual(set(result.values()), {"transporte"})
+        self.assertEqual(check.verdict(result), "no_verificada")
+        # Plazo + último pedido + arranque caben en el timeout-minutes: 3 del paso.
+        self.assertLess(check.DEADLINE + check.TIMEOUT + 20, 180)
 
 
 class MainTests(unittest.TestCase):
-    def run_main(self, result, page_url="https://x.github.io/sitio/"):
+    def run_main(self, result, page_url="https://x.github.io/sitio/", output=None):
         env = {"PAGE_URL": page_url} if page_url else {}
         with patch.dict(os.environ, env, clear=False), patch.object(check, "check", return_value=result), \
                 patch("sys.stdout", new=io.StringIO()) as out:
             if not page_url:
                 os.environ.pop("PAGE_URL", None)
+            # Nunca escribir en el GITHUB_OUTPUT real del CI.
+            if output:
+                os.environ["GITHUB_OUTPUT"] = output
+            else:
+                os.environ.pop("GITHUB_OUTPUT", None)
             code = check.main(["x", "_publish"])
         return code, out.getvalue()
+
+    def test_writes_verdict_output(self):
+        with tempfile.TemporaryDirectory() as d:
+            out = pathlib.Path(d) / "out"
+            for result, expected in (({"a": "igual"}, "ok"), ({"a": "transporte"}, "no_verificada"),
+                                     ({"a": "corrupto"}, "danada")):
+                self.run_main(result, output=str(out))
+                self.assertTrue(out.read_text().endswith(f"verificacion={expected}\n"))
 
     def test_exit_codes(self):
         code, log = self.run_main({"index.html": "igual", "data/latest.json": "igual"})
@@ -144,9 +188,11 @@ class MainTests(unittest.TestCase):
         code, log = self.run_main({"index.html": "corrupto", "data/latest.json": "igual"})
         self.assertEqual(code, 1)
         self.assertIn("::error::", log)
+        self.assertIn("dañados", log)
         code, log = self.run_main({"index.html": "propagación", "data/latest.json": "transporte"})
-        self.assertEqual(code, 0)
-        self.assertIn("::warning::", log)
+        self.assertEqual(code, 1)
+        self.assertIn("::error::Publicación NO verificada (no dañada)", log)
+        self.assertNotIn("dañados", log)
         self.assertEqual(self.run_main({})[0], 1)
         self.assertEqual(self.run_main({"index.html": "igual"}, page_url="")[0], 1)
 

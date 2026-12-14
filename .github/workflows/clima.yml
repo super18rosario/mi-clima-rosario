@@ -216,8 +216,9 @@ jobs:
         if: steps.deployment.outcome == 'success' || steps.deployment_retry.outcome == 'success' || steps.comprobar.outputs.publicado == 'true'
         # deploy-pages puede dar por exitoso un despliegue que sirve archivos de
         # 0 bytes (13-dic). Compara index.html y data/*.json servidos con el
-        # artefacto: dañado → error explícito (los datos ya están en main);
-        # versión anterior o sin respuesta → aviso tras reintentar ~1 min.
+        # artefacto: dañado → error; versión anterior o sin respuesta tras ~1 min
+        # de reintentos → error propio «NO verificada». Plazo total 140 s.
+        # Los datos ya están en main y la compuerta republica.
         timeout-minutes: 3
         env:
           PAGE_URL: ${{ steps.deployment_retry.outputs.page_url || steps.deployment.outputs.page_url }}

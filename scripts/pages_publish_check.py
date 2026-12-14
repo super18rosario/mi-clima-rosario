@@ -11,12 +11,19 @@ distinto (evita la caché del borde). Clasificación de la última ronda:
   * corrupto: alguna copia es HTTP 200 vacía, JSON inválido, HTML truncado o
     404. Pages está sirviendo algo dañado → ::error:: y la ejecución falla.
   * propagación: contenido válido pero distinto del artefacto (versión
-    anterior todavía en tránsito) → se vuelve a medir; si persiste, ::warning::.
-  * transporte: red, tiempo agotado, 5xx o 429 → no se puede juzgar; se
-    vuelve a medir; si persiste, ::warning::.
+    anterior todavía en tránsito) → se vuelve a medir.
+  * transporte: red, tiempo agotado, 5xx o 429, o sin tiempo para medir →
+    no se puede juzgar; se vuelve a medir.
 Se repite hasta ROUNDS rondas, cada PAUSE s, mientras quede algo sin
-confirmar. Los datos ya están guardados en main: un error aquí solo marca la
-publicación como dañada para que se vea y la próxima ejecución republique.
+confirmar, dentro de un plazo total de DEADLINE s (pedidos incluidos, cada
+uno con TIMEOUT s como máximo). Resultado (salida «verificacion»):
+  * ok: todo igual al artefacto → éxito.
+  * danada: algún archivo corrupto → ::error::, la ejecución falla.
+  * no_verificada: propagación o transporte persistentes → ::error:: propio
+    («NO verificada», distinto de «dañada»): no se deja en verde algo que no
+    se pudo confirmar.
+Los datos ya están guardados en main: el error solo hace visible la
+publicación, y la compuerta de frescura la detecta y republica.
 
 Uso: python scripts/pages_publish_check.py _publish   (lee PAGE_URL)
 """
@@ -32,6 +39,8 @@ import uuid
 ROUNDS = 4
 SAMPLES = 3
 PAUSE = 20
+TIMEOUT = 8       # s por pedido
+DEADLINE = 140    # s en total (el paso tiene timeout-minutes: 3)
 
 
 def critical_files(site):
@@ -41,7 +50,7 @@ def critical_files(site):
     return files
 
 
-def fetch(url, timeout=20):
+def fetch(url, timeout=TIMEOUT):
     """(http_status, cuerpo). http_status=None si falla la red."""
     req = urllib.request.Request(url, headers={"User-Agent": "mi-clima-rosario-publish-check",
                                                "Cache-Control": "no-cache"})
@@ -85,26 +94,52 @@ def worst(states):
     return "igual"
 
 
-def check(site, base_url, fetcher=fetch, sleep=time.sleep, rounds=ROUNDS, samples=SAMPLES, pause=PAUSE):
-    """Devuelve {archivo: estado de la última ronda}."""
+def check(site, base_url, fetcher=fetch, sleep=time.sleep, rounds=ROUNDS, samples=SAMPLES, pause=PAUSE,
+          deadline=DEADLINE, clock=time.monotonic):
+    """Devuelve {archivo: estado de la última ronda}. Nunca supera el plazo
+    (salvo el último pedido en curso): lo que no se mide queda «transporte»."""
     site = pathlib.Path(site)
     base = base_url.rstrip("/") + "/"
     expected = {name: (site / name).read_bytes() for name in critical_files(site)}
     result = {name: "transporte" for name in expected}
     pending = list(expected)
+    end = clock() + deadline
     for round_number in range(rounds):
         if round_number:
+            if clock() + pause >= end:
+                break
             sleep(pause)
         for name in pending:
             states = []
             for _ in range(samples):
+                if clock() >= end:
+                    states.append("transporte")
+                    break
                 status, body = fetcher(f"{base}{name}?verificacion={uuid.uuid4().hex}")
                 states.append(classify(name, expected[name], status, body))
             result[name] = worst(states)
         pending = [name for name in pending if result[name] != "igual"]
-        if not pending:
+        if not pending or clock() >= end:
             break
     return result
+
+
+def verdict(result):
+    states = set(result.values())
+    if not result:
+        return "danada"
+    if "corrupto" in states:
+        return "danada"
+    if states == {"igual"}:
+        return "ok"
+    return "no_verificada"
+
+
+def write_output(value):
+    path = os.environ.get("GITHUB_OUTPUT")
+    if path:
+        with open(path, "a", encoding="utf-8") as out:
+            out.write(f"verificacion={value}\n")
 
 
 def main(argv):
@@ -112,26 +147,27 @@ def main(argv):
         raise SystemExit("uso: pages_publish_check.py <directorio publicado>")
     base_url = os.environ.get("PAGE_URL", "")
     if not base_url:
-        print("::error::No hay URL de la página publicada para verificar")
+        write_output("no_verificada")
+        print("::error::Publicación NO verificada: no hay URL de la página publicada")
         return 1
     result = check(argv[1], base_url)
-    if not result:
-        print("::error::El artefacto publicado no contiene archivos críticos")
-        return 1
     by_state = {}
     for name, state in sorted(result.items()):
         by_state.setdefault(state, []).append(name)
     for state, names in sorted(by_state.items()):
         print(f"{state}: {', '.join(names)}")
-    if "corrupto" in by_state:
-        print("::error::Pages sirve archivos dañados tras publicar: " + ", ".join(by_state["corrupto"])
-              + ". Los datos quedaron guardados en main; la próxima ejecución republicará.")
+    outcome = verdict(result)
+    write_output(outcome)
+    if outcome == "danada":
+        names = by_state.get("corrupto") or ["(el artefacto no contiene archivos críticos)"]
+        print("::error::Pages sirve archivos dañados tras publicar: " + ", ".join(names)
+              + ". Los datos quedaron guardados en main; la compuerta republicará.")
         return 1
-    if "propagación" in by_state or "transporte" in by_state:
+    if outcome == "no_verificada":
         others = by_state.get("propagación", []) + by_state.get("transporte", [])
-        print("::warning::Pages todavía no sirve la versión subida (o no respondió) para: "
-              + ", ".join(others))
-        return 0
+        print("::error::Publicación NO verificada (no dañada): Pages no sirvió la versión subida "
+              "o no respondió a tiempo para: " + ", ".join(others))
+        return 1
     print(f"Página verificada: {len(result)} archivos idénticos al artefacto")
     return 0
 

@@ -237,20 +237,24 @@ class IoTests(unittest.TestCase):
                 (root / "data/lightning.json").write_text(json.dumps({"generated_at_utc": "2026-12-13T03:17:34Z"}))
                 self.assertEqual(gate.read_main("rayos").hour, 3)
 
+    def fake_pages(self, pages):
+        return patch.object(gate, "_fetch", side_effect=lambda url, t: pages[url.split("/r/", 1)[1]])
+
     def test_read_pages_uses_published_path_and_tolerates_errors(self):
         now = dt.datetime(2026, 12, 13, 2, 0, tzinfo=dt.timezone.utc)
         lm = "Sun, 13 Dec 2026 01:30:00 GMT"
         body = json.dumps({"collected_at_utc": "2026-12-13T01:14:55Z"}).encode()
         html = b"<!doctype html><html><body>x</body></html>"
         pages = {"data/latest.json": (200, body, lm), "index.html": (200, html, lm)}
-        with patch.object(gate, "_fetch", side_effect=lambda url, t: pages[url.split("/r/", 1)[1]]) as f:
-            read = gate.read_pages("clima", "https://x.github.io/r/", now)
+        with self.fake_pages(pages) as f:
+            read = gate.read_pages("clima", "https://x.github.io/r/", now, files=["index.html", "data/latest.json"])
         self.assertEqual((read.state, read.time.hour, read.deploy_age), ("ok", 1, 30))
         self.assertEqual(f.call_args_list[0][0][0], "https://x.github.io/r/data/latest.json")
+        self.assertEqual(f.call_count, 2, "el JSON propio no se pide dos veces")
         for exc in (OSError("caída"), TimeoutError(), ValueError("x"),
                     urllib.error.URLError("dns")):
             with patch("urllib.request.urlopen", side_effect=exc):
-                read = gate.read_pages("rayos", "https://x.github.io/r/", now)
+                read = gate.read_pages("rayos", "https://x.github.io/r/", now, files=["index.html"])
                 self.assertEqual((read.state, read.time), ("transporte", None))
 
     def test_classify_distinguishes_transport_from_corrupt_content(self):
@@ -274,20 +278,61 @@ class IoTests(unittest.TestCase):
         self.assertEqual(gate.classify_html(None, b"")[0], "transporte")
         self.assertEqual(gate.classify_html(502, b"")[0], "transporte")
 
-    def test_clima_checks_index_html_and_keeps_its_deploy_age(self):
+    def test_watches_every_critical_file_of_main(self):
+        # Hallazgo de ChatGPT: la incidencia real vació observations, skill,
+        # rosariosc y archive_index; la compuerta debe verlos también.
         now = dt.datetime(2026, 12, 13, 2, 0, tzinfo=dt.timezone.utc)
         lm = "Sun, 13 Dec 2026 01:20:00 GMT"
-        body = json.dumps({"collected_at_utc": "2026-12-13T01:14:55Z"}).encode()
-        pages = {"data/latest.json": (200, body, lm), "index.html": (200, b"", lm)}
-        with patch.object(gate, "_fetch", side_effect=lambda url, t: pages[url.split("/r/", 1)[1]]):
-            read = gate.read_pages("clima", "https://x.github.io/r/", now)
-            self.assertEqual((read.state, read.deploy_age), ("corrupto", 40))
-            self.assertIn("index.html", read.detail)
-            pages["index.html"] = (None, b"", None)
-            self.assertEqual(gate.read_pages("clima", "https://x.github.io/r/", now).state, "transporte")
-            # rayos no consulta la portada.
-            pages["data/lightning.json"] = (200, json.dumps({"generated_at_utc": "2026-12-13T01:50:00Z"}).encode(), lm)
-            self.assertEqual(gate.read_pages("rayos", "https://x.github.io/r/", now).state, "ok")
+        own = json.dumps({"generated_at_utc": "2026-12-13T01:50:00Z"}).encode()
+        files = ["index.html", "data/archive_index.json", "data/lightning.json",
+                 "data/observations.json", "data/skill.json"]
+        good = {"index.html": (200, b"<html></html>", lm), "data/lightning.json": (200, own, lm),
+                "data/archive_index.json": (200, b"{}", lm), "data/observations.json": (200, b"[]", lm),
+                "data/skill.json": (200, b"{}", lm)}
+        for name, bad in (("data/observations.json", (200, b"", lm)), ("data/skill.json", (200, b"{x", lm)),
+                          ("data/archive_index.json", (404, b"", lm)), ("index.html", (200, b"", lm))):
+            for kind_own in ("rayos",):
+                with self.subTest(name):
+                    pages = dict(good, **{name: bad})
+                    with self.fake_pages(pages):
+                        read = gate.read_pages(kind_own, "https://x.github.io/r/", now, files=files)
+                    self.assertEqual((read.state, read.deploy_age), ("corrupto", 40))
+                    self.assertIn(name, read.detail)
+        # Un archivo sin respuesta no es daño y no tapa la hora propia.
+        with self.fake_pages(dict(good, **{"data/skill.json": (None, b"", None)})):
+            read = gate.read_pages("rayos", "https://x.github.io/r/", now, files=files)
+        self.assertEqual((read.state, read.time.minute), ("ok", 50))
+        # Daño en otro archivo aunque el propio no responda.
+        with self.fake_pages(dict(good, **{"data/lightning.json": (None, b"", None),
+                                           "data/skill.json": (200, b"", lm)})):
+            self.assertEqual(gate.read_pages("rayos", "https://x.github.io/r/", now, files=files).state, "corrupto")
+
+    def test_critical_files_come_from_main_only(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = pathlib.Path(d)
+            (root / "data" / "forecast_archive").mkdir(parents=True)
+            (root / "index.html").write_text("<html></html>")
+            for name in ("latest.json", "lightning.json"):
+                (root / "data" / name).write_text("{}")
+            (root / "data" / "forecast_archive" / "x.json").write_text("{}")
+            with patch.object(gate, "ROOT", root):
+                self.assertEqual(gate.critical_files(), ["index.html", "data/latest.json", "data/lightning.json"])
+        # En el repositorio real: INIA no está en main y no se exige.
+        self.assertNotIn("data/inia_la_estanzuela.json", gate.critical_files())
+        self.assertIn("data/observations.json", gate.critical_files())
+
+    def test_pages_reading_is_bounded_in_time(self):
+        now = dt.datetime(2026, 12, 13, 2, 0, tzinfo=dt.timezone.utc)
+        ticks = itertools.count(0, 10)            # cada pedido «tarda» 10 s
+        files = [f"data/f{i}.json" for i in range(20)]
+        pages = {f: (200, b"{}", None) for f in files}
+        pages["data/latest.json"] = (200, json.dumps({"collected_at_utc": "2026-12-13T01:00:00Z"}).encode(), None)
+        with self.fake_pages(pages) as f, patch("sys.stdout", new=io.StringIO()) as out:
+            read = gate.read_pages("clima", "https://x/r/", now, budget=45, clock=lambda: next(ticks), files=files)
+        self.assertLessEqual(f.call_count, 1 + 5)
+        self.assertEqual(read.state, "ok")
+        self.assertIn("Sin tiempo para revisar", out.getvalue())
+        self.assertLessEqual(gate.PAGES_TIMEOUT * 2 + gate.PAGES_BUDGET, 120, "cabe en el trabajo «decidir»")
 
     def run_main(self, argv, main_time=None, pages_time=None, obs_time=None, pages=None):
         if pages is None:

@@ -29,8 +29,9 @@ Reglas (minutos):
     de clima la recupera.
   * Dato ausente, ilegible o con hora futura → ::error:: en cada pulso y un
     intento de recuperación cada MAX_GAP min (ventana por hora del día).
-  * Pages sirve el archivo vacío, con JSON inválido, sin hora, con hora
-    futura o con 404 (o index.html vacío o truncado, en clima) → «corrupto»:
+  * Pages sirve el JSON propio vacío, inválido, sin hora, con hora futura o
+    con 404, o cualquier otro archivo crítico de main (index.html y
+    data/*.json de primer nivel) vacío, inválido, truncado o 404 → «corrupto»:
     hace falta republicar. Backoff por despliegue: la antigüedad del
     despliegue servido (Last-Modified) debe caer en una ventana que empieza en
     PAGES_LAG + 0, 30, 90, 210, ... Nunca en cada pulso. Visto el 13-dic: HTTP
@@ -45,6 +46,7 @@ import json
 import os
 import pathlib
 import sys
+import time
 import urllib.error
 import urllib.request
 
@@ -65,7 +67,8 @@ WINDOW = 20                  # ventana de intento: tolera pulsos separados hasta
 FIRST_GAP = 30               # primer hueco entre intentos; luego se duplica
 MAX_GAP = 120                # tope: con datos muy viejos, un intento cada 2 h
 FUTURE_TOLERANCE = 5
-PAGES_HTML = ("index.html",)  # además del JSON propio, clima valida la portada
+PAGES_TIMEOUT = 5            # s por pedido a Pages
+PAGES_BUDGET = 45            # s en total para revisar los archivos críticos
 
 # Lectura de Pages: estado «ok» | «corrupto» | «transporte»; time = hora del
 # JSON (solo con «ok»); deploy_age = minutos desde el Last-Modified servido.
@@ -270,24 +273,76 @@ def classify_html(http_status, body):
     return "ok", "ok"
 
 
-def read_pages(kind, base_url, now=None, timeout=15):
-    """Lee la copia publicada. Devuelve PagesRead; nunca lanza excepción."""
+def critical_files():
+    """index.html y data/*.json de primer nivel que existen en main (checkout).
+    Lo que no está en main (p. ej. INIA hoy) no se exige a Pages."""
+    files = ["index.html"] if (ROOT / "index.html").is_file() else []
+    files += sorted(f"data/{p.name}" for p in (ROOT / "data").glob("*.json") if p.is_file())
+    return files
+
+
+def classify_file(name, http_status, body):
+    """Validez mínima de un archivo crítico: «ok», «corrupto» o «transporte»."""
+    if name.endswith(".html"):
+        return classify_html(http_status, body)
+    if http_status is None or http_status == 429 or http_status >= 500:
+        return "transporte", f"HTTP {http_status}"
+    if http_status == 404:
+        return "corrupto", "404"
+    if http_status != 200:
+        return "transporte", f"HTTP {http_status}"
+    if not body.strip():
+        return "corrupto", "HTTP 200 con 0 bytes"
+    try:
+        json.loads(body)
+    except ValueError:
+        return "corrupto", "JSON inválido"
+    return "ok", "ok"
+
+
+def read_pages(kind, base_url, now=None, timeout=PAGES_TIMEOUT, budget=PAGES_BUDGET,
+               clock=time.monotonic, files=None):
+    """Lee la copia publicada. Devuelve PagesRead; nunca lanza excepción.
+
+    Primero el JSON propio (da la hora publicada); después, mientras quede
+    presupuesto, el resto de archivos críticos de main (la incidencia del
+    13-dic dejó vacíos archivos distintos según el momento). Prioridad del
+    estado: corrupto > transporte > ok. Lo que no se alcanza a leer dentro del
+    presupuesto no se juzga (no cuenta como daño)."""
     now = now or dt.datetime.now(dt.timezone.utc)
+    deadline = clock() + budget
     path, field, _ = KINDS[kind]
     base = base_url.rstrip("/") + "/"
     status, body, last_modified = _fetch(base + path, timeout)
     state, when, detail = classify_json(status, body, field, now)
     detail = f"{path}: {detail}"
     deploy_age = _deploy_age(now, last_modified)
-    if state == "ok" and kind == "clima":
-        for page in PAGES_HTML:
-            h_status, h_body, h_lm = _fetch(base + page, timeout)
-            h_state, h_detail = classify_html(h_status, h_body)
-            if h_state != "ok":
-                state, when, detail = h_state, None, f"{page}: {h_detail}"
-                deploy_age = _deploy_age(now, h_lm) if h_state == "corrupto" else deploy_age
-                break
-    return PagesRead(state, when, deploy_age, detail)
+    corrupt = [(detail, deploy_age)] if state == "corrupto" else []
+    transport = state == "transporte"
+    unread = []
+    others = [f for f in (critical_files() if files is None else files) if f != path]
+    for name in others:
+        if clock() >= deadline:
+            unread.append(name)
+            continue
+        f_status, f_body, f_lm = _fetch(base + name, timeout)
+        f_state, f_detail = classify_file(name, f_status, f_body)
+        if f_state == "corrupto":
+            corrupt.append((f"{name}: {f_detail}", _deploy_age(now, f_lm)))
+        elif f_state == "transporte":
+            transport = True
+    if unread:
+        print(f"::warning::Sin tiempo para revisar en Pages: {', '.join(unread)}")
+    if corrupt:
+        ages = [age for _, age in corrupt if age is not None]
+        return PagesRead("corrupto", when if state == "ok" else None,
+                         min(ages) if ages else None, "; ".join(d for d, _ in corrupt))
+    if state == "ok" and not transport:
+        return PagesRead("ok", when, deploy_age, "ok")
+    if state == "ok":
+        # La hora propia es válida; otro archivo no respondió: se usa la hora.
+        return PagesRead("ok", when, deploy_age, "ok (algún archivo sin respuesta)")
+    return PagesRead("transporte", None, None, detail)
 
 
 def pages_base():
