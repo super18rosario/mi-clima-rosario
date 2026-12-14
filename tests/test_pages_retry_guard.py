@@ -74,36 +74,60 @@ class FetchTests(unittest.TestCase):
 
 
 class MainTests(unittest.TestCase):
-    def run_main(self, fetched):
+    def run_main(self, fetched, argv=("x",)):
         with tempfile.TemporaryDirectory() as d:
             out = pathlib.Path(d) / "out"
             env = {"GITHUB_REPOSITORY": "o/r", "GITHUB_SHA": "s", "GITHUB_TOKEN": "t", "GITHUB_OUTPUT": str(out)}
             with patch.dict(os.environ, env), patch.object(guard, "fetch_status", return_value=fetched), \
                     patch("sys.stdout", new=io.StringIO()) as stdout:
-                code = guard.main()
+                code = guard.main(argv)
             return code, out.read_text(), stdout.getvalue()
 
     def test_retry_path_succeeds_with_warning(self):
         code, out, log = self.run_main((200, ""))
-        self.assertEqual((code, out), (0, "reintentar=true\n"))
+        self.assertEqual((code, out), (0, "reintentar=true\npublicado=false\n"))
         self.assertIn("::warning::", log)
 
     def test_blocked_path_fails_explicitly(self):
         code, out, log = self.run_main((200, "deployment_in_progress"))
-        self.assertEqual((code, out), (1, "reintentar=false\n"))
+        self.assertEqual((code, out), (1, "reintentar=false\npublicado=false\n"))
         self.assertIn("::error::", log)
         code, out, _ = self.run_main((None, None))
-        self.assertEqual((code, out), (1, "reintentar=false\n"))
+        self.assertEqual((code, out), (1, "reintentar=false\npublicado=false\n"))
         code, out, _ = self.run_main((404, None))
-        self.assertEqual((code, out), (1, "reintentar=false\n"))
+        self.assertEqual((code, out), (1, "reintentar=false\npublicado=false\n"))
         code, out, log = self.run_main((200, "deployment_cancelled"))
-        self.assertEqual((code, out), (1, "reintentar=false\n"))
+        self.assertEqual((code, out), (1, "reintentar=false\npublicado=false\n"))
         self.assertIn("::error::", log)
 
     def test_already_published_does_not_fail(self):
         code, out, log = self.run_main((200, "succeed"))
-        self.assertEqual((code, out), (0, "reintentar=false\n"))
+        self.assertEqual((code, out), (0, "reintentar=false\npublicado=true\n"))
         self.assertIn("::warning::", log)
+
+
+    def test_before_publishing(self):
+        # Sin despliegue para este SHA: publica.
+        code, out, _ = self.run_main((200, ""), ("x", "previo"))
+        self.assertEqual((code, out), (0, "publicar=true\n"))
+        # Cualquier despliegue previo del mismo SHA (13-dic: «deployment_failed»
+        # de rayos y luego clima con 0 bytes), incluso «succeed»: no publica, en verde.
+        for status in ("deployment_failed", "succeed", "deployment_in_progress", "algo_nuevo"):
+            with self.subTest(status):
+                code, out, log = self.run_main((200, status), ("x", "previo"))
+                self.assertEqual((code, out), (0, "publicar=false\n"))
+                self.assertIn("::warning::", log)
+                self.assertIn("mismo SHA", log)
+        # API dudosa (404 incluido) o sin red: no publica y termina en error.
+        for fetched in ((404, None), (403, None), (500, None), (None, None), (200, None)):
+            with self.subTest(fetched):
+                code, out, log = self.run_main(fetched, ("x", "previo"))
+                self.assertEqual((code, out), (1, "publicar=false\n"))
+                self.assertIn("::error::", log)
+
+    def test_unknown_mode_is_refused(self):
+        with self.assertRaises(SystemExit):
+            self.run_main((200, ""), ("x", "otro"))
 
 
 if __name__ == "__main__":
