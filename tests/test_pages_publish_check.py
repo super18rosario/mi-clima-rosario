@@ -111,9 +111,40 @@ class CheckTests(unittest.TestCase):
         result, _ = run({"data/latest.json": [(200, old)]})
         self.assertEqual(result["data/latest.json"], "propagación")
 
-    def test_transient_corruption_that_heals_is_not_an_error(self):
+    def test_corruption_is_sticky_across_rounds(self):
+        # 14-dic: la misma publicación sirve un archivo vacío en un pedido y
+        # completo en el siguiente. Visto vacío una vez → dañado.
         result, _ = run({"data/latest.json": [(200, b""), (200, LATEST)]})
-        self.assertEqual(result["data/latest.json"], "igual")
+        self.assertEqual(result["data/latest.json"], "corrupto")
+
+    def test_every_round_covers_all_files(self):
+        # Hallazgo de ChatGPT: el daño cambia de archivo entre rondas. Si en la
+        # ronda 1 latest está en propagación e index está bien, y en la ronda 2
+        # index aparece vacío, debe detectarse (antes solo se re-medía latest).
+        old = json.dumps({"collected_at_utc": "2026-12-13T18:26:00Z"}).encode()
+        result, pages = run({"data/latest.json": [(200, old), (200, LATEST)],
+                             "index.html": [(200, INDEX), (200, b"")]})
+        self.assertEqual(result["index.html"], "corrupto")
+        self.assertEqual(pages.round, 1)
+        names = [u.split("/sitio/")[1].split("?")[0] for u in pages.calls]
+        self.assertEqual(names.count("index.html"), 2 * check.SAMPLES)
+
+    def test_success_needs_a_complete_clean_round(self):
+        old = json.dumps({"collected_at_utc": "2026-12-13T18:26:00Z"}).encode()
+        result, pages = run({"data/latest.json": [(200, old), (200, LATEST)]})
+        self.assertEqual(check.verdict(result), "ok")
+        self.assertEqual(len(pages.calls), 2 * 3 * check.SAMPLES, "la ronda final mide los 3 archivos")
+        # Si el plazo corta la ronda final, no hay cobertura: no verificada.
+        clock = [0.0]
+        def tick(url):
+            clock[0] += 10
+            return 200, {"index.html": INDEX, "data/latest.json": LATEST, "data/lightning.json": LIGHTNING}[
+                url.split("/sitio/")[1].split("?")[0]]
+        site = Site()
+        result = check.check(site.root, "https://x/sitio", fetcher=tick, deadline=50,
+                             sleep=lambda s: clock.__setitem__(0, clock[0] + s), clock=lambda: clock[0])
+        self.assertEqual(check.verdict(result), "no_verificada")
+        self.assertIn("igual", result.values(), "lo medido estaba bien, pero faltó cobertura")
 
     def test_transport_errors_are_not_corruption(self):
         for status in (None, 429, 500, 503, 403):

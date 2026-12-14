@@ -8,14 +8,14 @@ artefacto: index.html y los JSON de primer nivel de data/.
 Para cada archivo, en cada ronda se piden SAMPLES copias con un parámetro
 distinto (evita la caché del borde). Clasificación de la última ronda:
   * igual: las SAMPLES copias son idénticas al artefacto.
-  * corrupto: alguna copia es HTTP 200 vacía, JSON inválido, HTML truncado o
-    404. Pages está sirviendo algo dañado → ::error:: y la ejecución falla.
+  * corrupto: alguna copia, en cualquier ronda, es HTTP 200 vacía, JSON
+    inválido, HTML truncado o 404 → ::error:: y la ejecución falla.
   * propagación: contenido válido pero distinto del artefacto (versión
     anterior todavía en tránsito) → se vuelve a medir.
   * transporte: red, tiempo agotado, 5xx o 429, o sin tiempo para medir →
     no se puede juzgar; se vuelve a medir.
-Se repite hasta ROUNDS rondas, cada PAUSE s, mientras quede algo sin
-confirmar, dentro de un plazo total de DEADLINE s (pedidos incluidos, cada
+Cada ronda mide todos los archivos; se repite hasta ROUNDS rondas, cada
+PAUSE s, hasta lograr una ronda completa sin diferencias, dentro de un plazo total de DEADLINE s (pedidos incluidos, cada
 uno con TIMEOUT s como máximo). Resultado (salida «verificacion»):
   * ok: todo igual al artefacto → éxito.
   * danada: algún archivo corrupto → ::error::, la ejecución falla.
@@ -96,30 +96,40 @@ def worst(states):
 
 def check(site, base_url, fetcher=fetch, sleep=time.sleep, rounds=ROUNDS, samples=SAMPLES, pause=PAUSE,
           deadline=DEADLINE, clock=time.monotonic):
-    """Devuelve {archivo: estado de la última ronda}. Nunca supera el plazo
-    (salvo el último pedido en curso): lo que no se mide queda «transporte»."""
+    """Devuelve {archivo: estado}. Cada ronda mide TODOS los archivos (el
+    incidente del 13/14-dic cambia de archivo entre pedidos y entre rondas).
+    Éxito solo con una ronda completa en la que todo es igual al artefacto.
+    Un archivo visto dañado en cualquier muestra queda «corrupto» (no se
+    «cura» en una ronda posterior: la intermitencia es justamente el fallo).
+    Nunca supera el plazo (salvo el último pedido en curso): lo que la última
+    ronda no llegó a medir queda «transporte», es decir, sin cobertura."""
     site = pathlib.Path(site)
     base = base_url.rstrip("/") + "/"
     expected = {name: (site / name).read_bytes() for name in critical_files(site)}
     result = {name: "transporte" for name in expected}
-    pending = list(expected)
+    ever_corrupt = set()
     end = clock() + deadline
     for round_number in range(rounds):
         if round_number:
             if clock() + pause >= end:
                 break
             sleep(pause)
-        for name in pending:
+        round_states = {}
+        for name in expected:
             states = []
             for _ in range(samples):
                 if clock() >= end:
-                    states.append("transporte")
                     break
                 status, body = fetcher(f"{base}{name}?verificacion={uuid.uuid4().hex}")
                 states.append(classify(name, expected[name], status, body))
-            result[name] = worst(states)
-        pending = [name for name in pending if result[name] != "igual"]
-        if not pending or clock() >= end:
+            if "corrupto" in states:
+                ever_corrupt.add(name)
+            round_states[name] = worst(states) if len(states) == samples else (
+                "corrupto" if "corrupto" in states else "transporte")
+        result = round_states
+        # Un daño visto en cualquier muestra decide: se corta aquí (no se
+        # «cura» en una ronda posterior: la intermitencia es justamente el fallo).
+        if ever_corrupt or set(round_states.values()) == {"igual"} or clock() >= end:
             break
     return result
 
