@@ -9,6 +9,11 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
+      - name: Estado de GitHub Pages (githubstatus.com)
+        shell: bash
+        run: |
+          curl -fsS https://www.githubstatus.com/api/v2/components.json | jq -r '.components[]|select(.name|test("Pages|Actions"))|.name+": "+.status' || true
+          curl -fsS https://www.githubstatus.com/api/v2/incidents.json | jq -r '.incidents[:6][]|.created_at+" | "+.status+" | "+.name+" | "+([.components[]?.name]|join(","))' || true
       - name: Muestreo de archivos publicados (20 pedidos por archivo)
         shell: bash
         run: |
