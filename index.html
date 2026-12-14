@@ -528,7 +528,48 @@ async function loadPasses(){
   updated.textContent='No hay datos confirmados. No interpretes esto como que los pasos están habilitados.';
  }
 }
-async function getJson(path){const controller=new AbortController();const timer=setTimeout(()=>controller.abort(),12000);try{const response=await fetch(path+'?t='+Date.now(),{cache:'no-store',signal:controller.signal});if(!response.ok)throw Error('HTTP '+response.status);return await response.json();}finally{clearTimeout(timer);}}
+// Pages puede responder 200 con el archivo vacío (13 y 14-dic): se reintenta con
+// espera creciente y, para ./data/, se recurre a la copia de main en GitHub. No
+// es una copia guardada en el navegador: sin conexión no hay datos. Cada panel
+// valida su esquema y la antigüedad de su propia fecha (pronóstico > 9 h,
+// rayos > 100 min, temperatura > 30/120 min) antes de mostrar valores.
+const RAW_MAIN='https://raw.githubusercontent.com/super18rosario/mi-clima-rosario/main/';
+const JSON_RETRY_DELAYS=[500,1500];
+// Mínimo por archivo antes de aceptar una respuesta (si no, se reintenta o se
+// usa la copia de main). Los demás deben ser al menos un objeto JSON.
+const DATA_REQUIRED={'latest.json':'collected_at_utc','lightning.json':'generated_at_utc',
+ 'current_station.json':'observed_at_utc','rosariosc.json':'observed_at_utc','observations.json':'days',
+ 'skill.json':'models','archive_index.json':'collection_days','pasos-publicos.json':'pasos',
+ 'inia_la_estanzuela.json':'days'};
+function jsonError(message,retry){const e=Error(message);e.retry=retry;return e;}
+function minimalJson(url,data){
+ if(data===null||typeof data!=='object'||Array.isArray(data))return false;
+ const name=url.split('?')[0].split('/').pop();
+ const key=DATA_REQUIRED[name];
+ return !key||(key in data&&data[key]!==null);
+}
+async function fetchJsonOnce(url){const controller=new AbortController();const timer=setTimeout(()=>controller.abort(),8000);try{
+ let response,text;
+ try{response=await fetch(url+(url.includes('?')?'&':'?')+'t='+Date.now()+Math.random().toString(36).slice(2),{cache:'no-store',signal:controller.signal});}
+ catch(e){throw jsonError('Sin conexión: '+(e?.name||e),true);}
+ if(!response.ok)throw jsonError('HTTP '+response.status,response.status>=500||response.status===429);
+ // La conexión también puede cortarse (o vencer el plazo) mientras se lee.
+ try{text=await response.text();}catch(e){throw jsonError('Lectura interrumpida: '+(e?.name||e),true);}
+ if(!text.trim())throw jsonError('Respuesta vacía',true);
+ let data;
+ try{data=JSON.parse(text);}catch(e){throw jsonError('JSON inválido',true);}
+ if(!minimalJson(url,data))throw jsonError('JSON sin el contenido mínimo',true);
+ return data;
+}finally{clearTimeout(timer);}}
+async function getJson(path,wait=ms=>new Promise(resolve=>setTimeout(resolve,ms))){
+ let failure;
+ for(let attempt=0;attempt<=JSON_RETRY_DELAYS.length;attempt++){
+  if(attempt)await wait(JSON_RETRY_DELAYS[attempt-1]);
+  try{return await fetchJsonOnce(path);}catch(e){failure=e;if(!e.retry)break;}
+ }
+ if(path.startsWith('./data/')){try{return await fetchJsonOnce(RAW_MAIN+path.slice(2));}catch(e){}}
+ throw failure;
+}
 async function loadInia(){
  const node=$('inia-state');
  try{
@@ -552,7 +593,8 @@ async function loadInia(){
  }
 }
 async function loadForecast(){
- const paths=['./data/latest.json','https://raw.githubusercontent.com/super18rosario/mi-clima-rosario/main/data/latest.json'];
+ // getJson ya reintenta y recurre a la copia de main si Pages falla.
+ const paths=['./data/latest.json'];
  let failure;
  for(const path of paths){
    try{
