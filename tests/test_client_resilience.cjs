@@ -21,8 +21,12 @@ function client(script){
   const get=path=>ctx.getJson(path,async ms=>{waits.push(ms);});
   return {get,calls,waits,raw:ctx.RAW_MAIN};
 }
-const GOOD=JSON.stringify({generated_at_utc:'2026-12-14T00:46:00Z'});
+// Cumple el mínimo de cualquier archivo de datos.
+const GOOD=JSON.stringify({generated_at_utc:'2026-12-14T00:46:00Z',collected_at_utc:'2026-12-14T00:46:00Z',
+  observed_at_utc:'2026-12-14T00:46:00Z',days:{},models:{},collection_days:1,pasos:[]});
 
+// Si algo queda colgado (p. ej. el SW sin plazo de navegación), fallar en vez de salir en silencio.
+const hang=setTimeout(()=>{console.error('Prueba colgada');process.exit(1);},20000);
 (async()=>{
   let n=0;
   // 1. Respuesta válida: un solo pedido, con parámetro anti-caché.
@@ -58,6 +62,21 @@ const GOOD=JSON.stringify({generated_at_utc:'2026-12-14T00:46:00Z'});
   {const c=client((u,i)=>response(i<2?503:200,GOOD));
    assert.deepEqual(await c.get('./data/latest.json'),JSON.parse(GOOD));assert.equal(c.calls.length,2);n++;}
 
+  // 9. Corte durante la lectura del cuerpo (text() rechaza): transitorio, se reintenta.
+  {const c=client((u,i)=>i===1?{ok:true,status:200,text:async()=>{throw new TypeError('network error');}}:response(200,GOOD));
+   // URL sin copia alternativa: solo el reintento puede recuperarla.
+   assert.deepEqual(await c.get('https://raw.githubusercontent.com/x/y/main/data/lightning.json'),JSON.parse(GOOD));
+   assert.equal(c.calls.length,2);n++;}
+  // 10. JSON válido pero sin contenido mínimo (null, {}, lista, escalar): no se acepta.
+  for(const bad of ['null','{}','[1]','3','"x"','{"collected_at_utc":null}']){
+   const c=client(u=>response(200,u.startsWith('./')?bad:JSON.stringify({collected_at_utc:'2026-12-14T01:00:00Z'})));
+   const data=await c.get('./data/latest.json');
+   assert.equal(data.collected_at_utc,'2026-12-14T01:00:00Z',bad);assert.equal(c.calls.length,4,bad);}
+  n++;
+  // 11. Archivo sin requisito propio: basta un objeto.
+  {const c=client(()=>response(200,'{}'));assert.deepEqual(await c.get('./data/skill_rosariosc.json'),{});
+   const d=client(()=>response(200,'null'));await assert.rejects(d.get('./data/skill_rosariosc.json'),/contenido mínimo/);n++;}
+
   // ---------- service-worker.js ----------
   const sw=fs.readFileSync('service-worker.js','utf8');
   const PAGE='<!doctype html><html><body>Mi Clima</body></html>';
@@ -74,16 +93,22 @@ const GOOD=JSON.stringify({generated_at_utc:'2026-12-14T00:46:00Z'});
     const ctx={self:{addEventListener:(t,f)=>handlers[t]=f,skipWaiting:async()=>{},clients:{claim:async()=>{}},location:new URL(BASE)},
       caches:{open:async()=>cache,keys:async()=>[],delete:async()=>true,match:cache.match},
       fetch:async r=>{const url=typeof r==='string'?new URL(r,BASE).href:r.url;fetched.push(url);const x=network(url,fetched.length);if(x instanceof Error)throw x;return x;},
-      Request:Req,URL,Promise,Date,console};
+      Request:Req,URL,Promise,Date,console,setTimeout:(f)=>setTimeout(f,5),clearTimeout};
     vm.createContext(ctx);vm.runInContext(sw,ctx);
-    async function navigate(path){let p;handlers.fetch({request:new Req(BASE+path,{mode:'navigate'}),respondWith:x=>p=x});return p&&await p;}
+    const waited=[];
+    async function navigate(path){let p;handlers.fetch({request:new Req(BASE+path,{mode:'navigate'}),respondWith:x=>p=x,waitUntil:x=>waited.push(x)});return p&&await p;}
     async function request(url){let p;handlers.fetch({request:new Req(url),respondWith:x=>p=x});return p&&await p;}
     async function install(){let p;handlers.install({waitUntil:x=>p=x});await p;}
-    return {navigate,request,install,store,fetched};
+    return {navigate,request,install,store,fetched,waited};
   }
-  // a. Portada válida: se entrega y se guarda.
+  // a. Portada válida: se entrega y se guarda dentro de waitUntil.
   {const w=worker(()=>new Res(200,PAGE));const r=await w.navigate('');
-   assert.equal(r.body,PAGE);assert.equal(w.store.get('/mi-clima-rosario/').body,PAGE);n++;}
+   assert.equal(r.body,PAGE);assert.equal(w.waited.length,1,'guardado bajo waitUntil');await Promise.all(w.waited);
+   assert.equal(w.store.get('/mi-clima-rosario/').body,PAGE);n++;}
+  // a2. Conexión colgada: tras el plazo se usa la copia válida.
+  {const w=worker(()=>new Promise(()=>{}),{'./':new Res(200,PAGE)});
+   const network=w.navigate('');
+   assert.equal((await network).body,PAGE);n++;}
   // b. 200 vacío y luego bien: un solo reintento con URL distinta.
   {const w=worker((u,i)=>new Res(200,i===1?'':PAGE));const r=await w.navigate('');
    assert.equal(r.body,PAGE);assert.equal(w.fetched.length,2);assert.match(w.fetched[1],/[?&]sw=/);n++;}
@@ -112,5 +137,6 @@ const GOOD=JSON.stringify({generated_at_utc:'2026-12-14T00:46:00Z'});
   {const w=worker(()=>new Res(200,PAGE));
    assert.equal(await w.request(BASE+'data/latest.json'),undefined);
    assert.equal(await w.request('https://raw.githubusercontent.com/x'),undefined);n++;}
+  clearTimeout(hang);
   console.log(`Resistencia del cliente: ${n} comprobaciones correctas`);
 })().catch(e=>{console.error(e);process.exit(1);});
