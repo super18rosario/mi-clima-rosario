@@ -10,7 +10,7 @@ jobs:
     timeout-minutes: 15
     env:
       SITE: https://super18rosario.github.io/mi-clima-rosario
-      DEPLOYED: 891fd1aa6a730cb6121fce87b6331e49de2d1d92
+      DEPLOYED: 6b75b79da54a7155f7172ceef1e89a67c38dc49f
     steps:
       - uses: actions/checkout@v4
       - name: Código publicado
