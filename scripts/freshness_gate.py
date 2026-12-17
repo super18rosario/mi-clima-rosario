@@ -16,7 +16,7 @@ copia publicada en Pages. Tres modos:
                            pendiente_inia=true|false (INIA La Estanzuela)
 
 Reglas (minutos):
-  * Dato en main con antigüedad >= UMBRAL (clima 210, rayos 90) → hace falta.
+  * Dato en main con antigüedad >= UMBRAL (clima 210, rayos 80) → hace falta.
     En «decidir» solo se intenta si la antigüedad entra en una ventana de
     WINDOW min que empieza en UMBRAL + 0, 30, 90, 210, 330, ... (huecos 30, 60
     y luego 120 indefinidamente: cálculo modular, sin horizonte). Un fallo no
@@ -54,7 +54,8 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 KINDS = {
     # archivo, campo de hora, umbral de frescura en minutos
     "clima": ("data/latest.json", "collected_at_utc", 210),
-    "rayos": ("data/lightning.json", "generated_at_utc", 90),
+    # Margen antes de que el cliente oculte recuentos con barrido >100 min.
+    "rayos": ("data/lightning.json", "generated_at_utc", 80),
 }
 # Marcadores de éxito: observe.py e inia.py solo escriben su archivo si la
 # lectura fue válida (si falla, conservan el anterior), así que fetched_at_utc

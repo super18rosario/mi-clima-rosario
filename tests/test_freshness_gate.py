@@ -32,7 +32,7 @@ class WindowTests(unittest.TestCase):
 
     def test_any_pulse_gap_up_to_window_never_misses_a_window(self):
         # Pulsos separados por G <= WINDOW minutos con cualquier desfase.
-        for threshold in (0, 20, 90, 210):
+        for threshold in (0, 20, 80, 90, 210):
             for start in [threshold + o for o in list(itertools.islice(gate.attempt_offsets(), 8))]:
                 for gap in (5, 10, 13, 17, 19.9):
                     for phase in range(0, 20):
@@ -43,8 +43,8 @@ class WindowTests(unittest.TestCase):
 
     def test_regular_pulse_admits_at_most_two_per_window(self):
         for phase in range(10):
-            ages = [90 + phase + 10 * k for k in range(-2, 300)]
-            for start in [90 + o for o in list(itertools.islice(gate.attempt_offsets(), 10))]:
+            ages = [80 + phase + 10 * k for k in range(-2, 300)]
+            for start in [80 + o for o in list(itertools.islice(gate.attempt_offsets(), 10))]:
                 inside = [a for a in ages if start <= a < start + gate.WINDOW]
                 self.assertIn(len(inside), (1, 2))
 
@@ -52,11 +52,11 @@ class WindowTests(unittest.TestCase):
         offsets = list(itertools.islice(gate.attempt_offsets(), 400))
         for rel in range(0, offsets[-1]):
             expected = any(o <= rel < o + gate.WINDOW for o in offsets)
-            self.assertEqual(gate.in_attempt_window(90 + rel, 90), expected, rel)
+            self.assertEqual(gate.in_attempt_window(80 + rel, 80), expected, rel)
         # Contraejemplo de ChatGPT: datos válidos de 31 y 60 días (y 1 año).
         for days in (31, 60, 365):
             start = days * 1440
-            hits = [m for m in range(start, start + gate.MAX_GAP) if gate.in_attempt_window(m, 90)]
+            hits = [m for m in range(start, start + gate.MAX_GAP) if gate.in_attempt_window(m, 80)]
             self.assertEqual(len(hits), gate.WINDOW, days)
             self.assertTrue(gate.decide("rayos", NOW, ago(start + (hits[0] - start)), None)[0], days)
 
@@ -64,7 +64,7 @@ class WindowTests(unittest.TestCase):
         # Caso real del 13-dic: rayos con ~13 h de antigüedad.
         for start in range(700, 900):
             ages = range(start, start + 125, 10)
-            self.assertTrue(any(gate.in_attempt_window(a, 90) for a in ages), start)
+            self.assertTrue(any(gate.in_attempt_window(a, 80) for a in ages), start)
 
     def test_recovery_window_every_two_hours(self):
         hits = [m for m in range(24 * 60)
@@ -102,14 +102,25 @@ class DecideTests(unittest.TestCase):
         self.assertFalse(self.d("clima", ago(200), ago(200)))
 
     def test_stale_main_runs_in_windows_only(self):
-        self.assertTrue(self.d("rayos", ago(90)))
-        self.assertTrue(self.d("rayos", ago(109)))
-        self.assertFalse(self.d("rayos", ago(110)))      # entre ventanas
-        self.assertTrue(self.d("rayos", ago(120)))       # 90 + 30
-        self.assertFalse(self.d("rayos", ago(150)))
-        self.assertTrue(self.d("rayos", ago(180)))       # 90 + 90
+        self.assertFalse(self.d("rayos", ago(79.99)))
+        self.assertTrue(self.d("rayos", ago(80)))
+        self.assertTrue(self.d("rayos", ago(99.99)))
+        self.assertFalse(self.d("rayos", ago(100)))      # entre ventanas
+        self.assertTrue(self.d("rayos", ago(110)))       # 80 + 30
+        self.assertFalse(self.d("rayos", ago(140)))
+        self.assertTrue(self.d("rayos", ago(170)))       # 80 + 90
         self.assertTrue(self.d("clima", ago(210)))
         self.assertFalse(self.d("clima", ago(230)))
+
+    def test_new_threshold_does_not_change_lag_or_clima(self):
+        self.assertEqual(gate.KINDS["rayos"][2], 80)
+        self.assertEqual(gate.KINDS["clima"][2], 210)
+        self.assertEqual(gate.PAGES_LAG, 20)
+        self.assertEqual(gate.WINDOW, 20)
+        # Publicación deliberadamente omitida: seguimos respetando PAGES_LAG.
+        self.assertFalse(self.d("rayos", ago(10), ago(100)))
+        self.assertTrue(self.d("rayos", ago(20), ago(110)))
+        self.assertFalse(self.d("rayos", ago(40), ago(130)))
 
     def test_publication_lag_triggers_republish_in_windows(self):
         main = ago(25)
@@ -180,11 +191,12 @@ class DecideTests(unittest.TestCase):
         run, reason, _ = gate.decide("clima", now, now - dt.timedelta(minutes=215), None, None)
         self.assertTrue(run, reason)
         # Pages atrasado en ventana con main viejo fuera de ventana.
-        main = NOW - dt.timedelta(minutes=110)                # rayos: fuera de [90,110)
-        self.assertFalse(gate.in_attempt_window(110, 90))
-        self.assertTrue(gate.in_attempt_window(110, gate.PAGES_LAG + 90))
-        run, _, _ = gate.decide("rayos", NOW, main, main - dt.timedelta(minutes=60))
+        main = NOW - dt.timedelta(minutes=230)                # fuera de ventana de rayos
+        self.assertFalse(gate.in_attempt_window(230, 80))
+        self.assertTrue(gate.in_attempt_window(230, gate.PAGES_LAG))
+        run, reason, _ = gate.decide("rayos", NOW, main, main - dt.timedelta(minutes=60))
         self.assertTrue(run)
+        self.assertIn("Pages atrasado", reason)
         # Dato roto en ventana de recuperación + observación pendiente.
         run, reason, level = gate.decide("clima", NOW.replace(hour=8, minute=5), None, None, None)
         self.assertEqual((run, level), (True, "error"))
@@ -200,10 +212,17 @@ class DecideTests(unittest.TestCase):
 
 class RevalidateTests(unittest.TestCase):
     def test_no_windows_and_skips_if_already_refreshed(self):
-        self.assertTrue(gate.revalidate("rayos", NOW, ago(110), None)[0])   # fuera de ventana: igual sigue
+        self.assertTrue(gate.revalidate("rayos", NOW, ago(100), None)[0])   # fuera de ventana: igual sigue
         self.assertFalse(gate.revalidate("rayos", NOW, ago(2), None)[0])    # otra ejecución actualizó
         self.assertTrue(gate.revalidate("rayos", NOW, None, None)[0])       # roto: intentar recuperar
         self.assertTrue(gate.revalidate("rayos", NOW, ago(5), ago(60))[0])  # Pages atrasado
+
+    def test_revalidate_new_threshold_boundary_and_fresh_data(self):
+        self.assertFalse(gate.revalidate("rayos", NOW, ago(79.99), ago(79.99))[0])
+        go, reason = gate.revalidate("rayos", NOW, ago(80), ago(80))
+        self.assertTrue(go)
+        self.assertIn("umbral 80", reason)
+        self.assertFalse(gate.revalidate("rayos", NOW, ago(2), ago(2))[0])
 
     def test_corrupt_pages_continues_without_windows(self):
         problem = gate.PagesRead("corrupto", None, 3, "index.html: HTTP 200 con 0 bytes")
