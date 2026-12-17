@@ -1,5 +1,5 @@
 {
-  "collected_at_utc": "2026-12-17T09:58:47.384153Z",
+  "collected_at_utc": "2026-12-17T10:10:12.088846Z",
   "collection_local_date": "2026-12-17",
   "coordinates": {
     "latitude": -34.312,
@@ -71,13 +71,117 @@
         "tmax": 28.0,
         "tmin": 18.3
       }
+    },
+    "2026-12-20": {
+      "ecmwf": {
+        "rain_mm": 1.8,
+        "tmax": 32.9,
+        "tmin": 19.2
+      },
+      "gfs": {
+        "rain_mm": 1.9,
+        "tmax": 34.0,
+        "tmin": 17.7
+      },
+      "icon": {
+        "rain_mm": 0.0,
+        "tmax": 33.7,
+        "tmin": 18.4
+      }
+    },
+    "2026-12-21": {
+      "ecmwf": {
+        "rain_mm": 12.0,
+        "tmax": 31.5,
+        "tmin": 21.2
+      },
+      "gfs": {
+        "rain_mm": 6.7,
+        "tmax": 28.9,
+        "tmin": 18.9
+      },
+      "icon": {
+        "rain_mm": 0.0,
+        "tmax": 34.3,
+        "tmin": 22.5
+      }
+    },
+    "2026-12-22": {
+      "ecmwf": {
+        "rain_mm": 2.3,
+        "tmax": 31.4,
+        "tmin": 21.2
+      },
+      "gfs": {
+        "rain_mm": 0.0,
+        "tmax": 35.2,
+        "tmin": 18.4
+      },
+      "icon": {
+        "rain_mm": 39.3,
+        "tmax": 29.1,
+        "tmin": 21.8
+      }
+    },
+    "2026-12-23": {
+      "ecmwf": {
+        "rain_mm": 9.4,
+        "tmax": 30.4,
+        "tmin": 19.6
+      },
+      "gfs": {
+        "rain_mm": 15.9,
+        "tmax": 25.1,
+        "tmin": 20.6
+      },
+      "icon": {
+        "rain_mm": 3.6,
+        "tmax": 28.2,
+        "tmin": 21.0
+      }
+    },
+    "2026-12-24": {
+      "ecmwf": {
+        "rain_mm": 0.6,
+        "tmax": 28.3,
+        "tmin": 20.0
+      },
+      "gfs": {
+        "rain_mm": 12.4,
+        "tmax": 23.4,
+        "tmin": 21.4
+      }
+    },
+    "2026-12-25": {
+      "ecmwf": {
+        "rain_mm": 0.0,
+        "tmax": 31.2,
+        "tmin": 18.9
+      },
+      "gfs": {
+        "rain_mm": 1.1,
+        "tmax": 29.8,
+        "tmin": 18.2
+      }
+    },
+    "2026-12-26": {
+      "ecmwf": {
+        "rain_mm": 0.0,
+        "tmax": 31.3,
+        "tmin": 17.4
+      },
+      "gfs": {
+        "rain_mm": 0.0,
+        "tmax": 34.2,
+        "tmin": 15.6
+      }
     }
   },
   "errors": {},
   "evaluation_issue": {
     "in_window": false,
-    "issued_local": "06:58",
-    "minutes_from_reference": 841,
+    "issued_local": "07:10",
+    "minutes_from_reference": 830,
     "reference_local": "21:00",
     "window_local": "15:00-24:00"
   },
