@@ -24,26 +24,45 @@ MODELS = {
     'aifs': ('ECMWF AIFS (IA)', 'ecmwf_aifs025_single'),
 }
 FIELDS = ('temperature_2m_max', 'temperature_2m_min', 'precipitation_sum')
+FORECAST_DAYS = 10
+LEGACY_DAYS = 3
+# ICON Global alcanza 7,5 días desde cada corrida, no diez días civiles.
+# AIFS sigue en evaluación: conservar su consulta original.
+MODEL_DAYS = {'ecmwf_ifs': FORECAST_DAYS, 'ncep_gfs_global': FORECAST_DAYS,
+              'icon_global': 7, 'ecmwf_aifs025_single': LEGACY_DAYS}
 # Hora fija de emisión del pronóstico evaluado para el día siguiente. Coincide con la
 # ejecución programada de las 00:23 UTC (21:23 en Uruguay). Si GitHub la demora u omite,
 # vale la toma más cercana dentro de la ventana; fuera de ella solo como último recurso.
 EVAL_REFERENCE_LOCAL = dt.time(21, 0)
 EVAL_WINDOW_START_LOCAL = dt.time(15, 0)
 
-def api_url(model_code):
+def api_url(model_code, forecast_days=None):
+    if forecast_days is None:
+        forecast_days = MODEL_DAYS.get(model_code, LEGACY_DAYS)
     args = {
         'latitude': COORDS[0], 'longitude': COORDS[1],
         'timezone': 'America/Montevideo', 'daily': ','.join(FIELDS),
-        'forecast_days': 3, 'models': model_code,
+        'forecast_days': forecast_days, 'models': model_code,
         # Misma consulta: agrega temperatura horaria para comparar con Rosario SC.
-        'hourly': 'temperature_2m',
+        'hourly': ('temperature_2m,precipitation' if forecast_days > LEGACY_DAYS
+                   else 'temperature_2m'),
     }
     return 'https://api.open-meteo.com/v1/forecast?' + urllib.parse.urlencode(args)
 
 def fetch_model(model_code):
+    """Si Open-Meteo rechaza la ampliación (HTTP 400), recuperar la consulta original."""
+    days = MODEL_DAYS.get(model_code, LEGACY_DAYS)
+    try:
+        return fetch_url(api_url(model_code, days))
+    except urllib.error.HTTPError as exc:
+        if exc.code != 400 or days <= LEGACY_DAYS:
+            raise
+        return fetch_url(api_url(model_code, LEGACY_DAYS))
+
+def fetch_url(url):
     """Tres intentos solo para fallas de transporte temporales; nunca inventar datos."""
     request = urllib.request.Request(
-        api_url(model_code),
+        url,
         headers={'User-Agent': 'MiClimaRosario/6.1 (weather observer)', 'Accept': 'application/json'})
     for attempt in range(3):
         try:
@@ -95,15 +114,15 @@ def parse_daily(payload):
         raise ValueError('No se obtuvo ningún día útil')
     return output
 
-def parse_hourly(payload):
-    """Temperatura horaria del modelo con claves UTC. Opcional: si falta, devuelve {}."""
+def parse_hourly(payload, field='temperature_2m', bounds=(-70, 65)):
+    """Serie horaria del modelo con claves UTC. Opcional: si falta, devuelve {}."""
     hourly = payload.get('hourly') or {}
-    times, temps = hourly.get('time'), hourly.get('temperature_2m')
+    times, temps = hourly.get('time'), hourly.get(field)
     if not isinstance(times, list) or not isinstance(temps, list) or len(times) != len(temps):
         return {}
     output = {}
     for stamp, value in zip(times, temps):
-        value = safe_number(value, -70, 65)
+        value = safe_number(value, *bounds)
         if value is None:
             continue
         try:
@@ -114,6 +133,12 @@ def parse_hourly(payload):
             local = local.replace(tzinfo=ZONE)
         output[local.astimezone(dt.timezone.utc).strftime('%Y-%m-%dT%H:%MZ')] = value
     return output
+
+def day_hours(date):
+    """24 claves horarias UTC del día civil de Uruguay."""
+    midnight = dt.datetime.combine(dt.date.fromisoformat(date), dt.time(), ZONE)
+    return {(midnight + dt.timedelta(hours=h)).astimezone(dt.timezone.utc).strftime('%Y-%m-%dT%H:%MZ')
+            for h in range(24)}
 
 def dump_json(path, obj):
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -138,9 +163,10 @@ def build_capture(fetcher=fetch_model, now=None):
     local = now.astimezone(ZONE)
     today = local.date().isoformat()
     tomorrow = (local.date() + dt.timedelta(days=1)).isoformat()
-    day_after = (local.date() + dt.timedelta(days=2)).isoformat()
-    dates = (today, tomorrow, day_after)
+    dates = tuple((local.date() + dt.timedelta(days=i)).isoformat() for i in range(FORECAST_DAYS))
     days = {date: {} for date in dates}
+    date_hours = {date: day_hours(date) for date in dates}
+    archive_hours = set().union(*(date_hours[date] for date in dates[:LEGACY_DAYS]))
     failed = {}
     hourly = {}
     for name, (_, code) in MODELS.items():
@@ -148,11 +174,24 @@ def build_capture(fetcher=fetch_model, now=None):
             payload = fetcher(code)
             parsed = parse_daily(payload)
             series = parse_hourly(payload)
-            if series:
-                hourly[name] = series
-            for date in dates:
-                if date in parsed:
-                    days[date][name] = parsed[date]
+            # Mantener el archivo horario y la verificación histórica en su alcance original.
+            archive_series = {stamp: value for stamp, value in series.items() if stamp in archive_hours}
+            if archive_series:
+                hourly[name] = archive_series
+            precipitation = parse_hourly(payload, 'precipitation', (0, 3000))
+            for i, date in enumerate(dates[:MODEL_DAYS.get(code, LEGACY_DAYS)]):
+                if date not in parsed:
+                    continue
+                values = parsed[date].copy()
+                if i >= LEGACY_DAYS:
+                    # El último día de una corrida puede ser parcial. No presentar sus
+                    # acumulados ni extremos como un día completo (ni convertir huecos en cero).
+                    if not date_hours[date].issubset(series):
+                        values['tmax'] = values['tmin'] = None
+                    if not date_hours[date].issubset(precipitation):
+                        values['rain_mm'] = None
+                if any(value is not None for value in values.values()):
+                    days[date][name] = values
             if tomorrow not in parsed:
                 failed[name] = 'El modelo no devolvió el pronóstico de mañana'
         except Exception as error:

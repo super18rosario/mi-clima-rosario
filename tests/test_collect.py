@@ -4,6 +4,7 @@ import sys
 import unittest
 from unittest.mock import patch
 import urllib.error
+from urllib.parse import parse_qs, urlparse
 import io
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / 'scripts'))
 import collect
@@ -86,9 +87,96 @@ class ApiRetryTests(unittest.TestCase):
     def test_permanent_http_error_not_retried(self):
         request_error=urllib.error.HTTPError('https://example.org',400,'bad request',{},None)
         with patch.object(collect.urllib.request,'urlopen',side_effect=request_error) as fake, patch.object(collect.time,'sleep') as sleeper:
-            with self.assertRaises(urllib.error.HTTPError):collect.fetch_model('icon_global')
+            with self.assertRaises(urllib.error.HTTPError):collect.fetch_model('ecmwf_aifs025_single')
         fake.assert_called_once()
         sleeper.assert_not_called()
+
+class TenDayTests(unittest.TestCase):
+    now = dt.datetime(2026,12,31,23,0,tzinfo=dt.timezone.utc)
+    dates = [(dt.date(2026,12,31) + dt.timedelta(days=i)).isoformat() for i in range(10)]
+
+    def complete_api(self, code):
+        # Incluso si el proveedor devuelve más días, respetar el alcance del modelo.
+        hours = [f'{date}T{h:02d}:00' for date in self.dates for h in range(24)]
+        return {'daily': {'time': self.dates, 'temperature_2m_max': [25]*10,
+                          'temperature_2m_min': [15]*10, 'precipitation_sum': [0]*10},
+                'hourly': {'time': hours, 'temperature_2m': [20]*240, 'precipitation': [0]*240}}
+
+    def capture(self, fn=None):
+        return collect.build_capture(fetcher=fn or self.complete_api, now=self.now)
+
+    def test_requested_horizons_and_variables(self):
+        for code, n in [('ecmwf_ifs',10),('ncep_gfs_global',10),('icon_global',7),('ecmwf_aifs025_single',3)]:
+            with self.subTest(code):
+                q = parse_qs(urlparse(collect.api_url(code)).query)
+                self.assertEqual(q['forecast_days'],[str(n)])
+                self.assertEqual(q['models'],[code])
+                self.assertEqual(q['hourly'],['temperature_2m,precipitation' if n>3 else 'temperature_2m'])
+
+    def test_ten_local_days_across_year_and_actual_model_coverage(self):
+        out = self.capture()
+        self.assertEqual(list(out['days']), self.dates)
+        self.assertEqual(out['target_tomorrow'], '2027-01-01')
+        self.assertEqual(set(out['days'][self.dates[2]]), {'ecmwf','gfs','icon','aifs'})
+        self.assertEqual(set(out['days'][self.dates[6]]), {'ecmwf','gfs','icon'})
+        self.assertEqual(set(out['days'][self.dates[-1]]), {'ecmwf','gfs'})
+        self.assertEqual(out['days'][self.dates[-1]]['ecmwf']['rain_mm'],0)
+        self.assertEqual(len(out['hourly_temperature_c']['ecmwf']),72)
+
+    def test_partial_last_day_not_reported_as_daily_forecast(self):
+        def partial(code):
+            data = self.complete_api(code)
+            if code=='icon_global':
+                data['hourly']['temperature_2m'][6*24+23] = None
+                data['hourly']['precipitation'][6*24+23] = None
+            return data
+        out=self.capture(partial)
+        self.assertNotIn('icon',out['days'][self.dates[6]])
+        self.assertIn('icon',out['days'][self.dates[5]])
+        self.assertNotIn('icon',out['errors'])
+
+    def test_missing_precipitation_never_becomes_dry_day(self):
+        def partial(code):
+            data = self.complete_api(code)
+            if code=='ecmwf_ifs':
+                data['hourly']['precipitation'][9*24+12] = None
+            return data
+        val=self.capture(partial)['days'][self.dates[-1]]['ecmwf']
+        self.assertIsNone(val['rain_mm'])
+        self.assertEqual(val['tmax'],25)
+
+    def test_missing_hourly_keeps_legacy_daily_only(self):
+        def legacy(code):
+            data=self.complete_api(code)
+            del data['hourly']
+            return data
+        out=self.capture(legacy)
+        self.assertEqual(len(out['days'][self.dates[1]]),4)
+        self.assertEqual(out['days'][self.dates[3]],{})
+        self.assertEqual(out['errors'],{})
+
+    def test_short_daily_response_never_invents_dates(self):
+        def short(code):
+            data=self.complete_api(code)
+            data['daily']={key:values[:3] for key,values in data['daily'].items()}
+            return data
+        out=self.capture(short)
+        self.assertEqual(len(out['days']),10)
+        self.assertEqual(out['days'][self.dates[-1]],{})
+
+    def test_http_400_fallback_uses_original_three_day_query(self):
+        error=urllib.error.HTTPError('https://example.org',400,'bad request',{},None)
+        with patch.object(collect,'fetch_url',side_effect=[error,self.complete_api('icon_global')]) as fetch:
+            self.assertIn('daily',collect.fetch_model('icon_global'))
+        queries=[parse_qs(urlparse(c.args[0]).query) for c in fetch.call_args_list]
+        self.assertEqual([q['forecast_days'][0] for q in queries],['7','3'])
+        self.assertEqual(queries[-1]['hourly'],['temperature_2m'])
+
+    def test_http_403_not_retried_with_shorter_request(self):
+        error=urllib.error.HTTPError('https://example.org',403,'forbidden',{},None)
+        with patch.object(collect,'fetch_url',side_effect=error) as fetch:
+            with self.assertRaises(urllib.error.HTTPError):collect.fetch_model('ecmwf_ifs')
+        fetch.assert_called_once()
 
 class HourlyAndArchiveTests(unittest.TestCase):
     def setUp(self):

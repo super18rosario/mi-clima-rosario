@@ -65,6 +65,15 @@ html{scroll-behavior:smooth}section[id]{scroll-margin-top:15px}
 .water-alert.rising{background:#fff6e8;border-color:#ce9e42;color:#805118}
 .water-alert p{margin:7px 0 10px;font-size:14px;font-weight:600}
 .water-alert button{border:1px solid currentColor;background:transparent;color:inherit;padding:8px 12px;border-radius:9px;font-weight:750}
+/* Pronóstico extendido: columnas compactas, incluso en pantallas estrechas. */
+.forecast-table{width:100%;border-collapse:collapse;table-layout:fixed;font-size:13px;font-variant-numeric:tabular-nums}
+.forecast-table th,.forecast-table td{text-align:left;padding:9px 4px;border-bottom:1px solid var(--line);vertical-align:top;overflow-wrap:anywhere}
+.forecast-table th{font-size:11px;color:var(--muted);font-weight:700}
+.forecast-table th:first-child{width:32%}.forecast-table th:nth-child(2){width:34%}
+.forecast-table td strong{display:block;color:var(--text);font-size:13px}
+.forecast-table td small{display:block;color:var(--muted);font-size:11px;line-height:1.35}
+.forecast-table td b{color:#175b90}
+.forecast-table tr:last-child td{border-bottom:0}
 </style>
 </head>
 <body>
@@ -92,6 +101,16 @@ Estaciones cercanas a Rosario</div>
 <div class="temps"><div class="temp"><small>Temperatura máxima</small><b id="max">—</b><span class="temp-model" id="max-model"></span></div><div class="temp"><small>Temperatura mínima</small><b id="min">—</b><span class="temp-model" id="min-model"></span></div></div><p class="temp-evidence" id="temp-evidence">Pronósticos, no temperaturas medidas.</p>
 </section>
 <div class="notice" id="status" role="status" aria-live="polite">Cargando última recopilación…</div>
+<section class="panel" id="forecast" aria-labelledby="forecast-heading">
+ <h2 id="forecast-heading">Pronóstico de 10 días</h2>
+ <p class="sub">Hoy y los próximos 9 días · la incertidumbre aumenta con el plazo.</p>
+ <p id="forecast-coverage" class="tiny" role="status">Esperando datos meteorológicos.</p>
+ <table class="forecast-table" aria-label="Pronóstico por día">
+  <thead><tr><th scope="col">Día</th><th scope="col">Máx. / mín.</th><th scope="col">Lluvia</th></tr></thead>
+  <tbody id="forecast-ten"></tbody>
+ </table>
+ <p class="tiny" style="margin-bottom:0">Temperaturas: modelo indicado; desde el tercer día se prioriza ECMWF si está disponible. Lluvia: rango de los modelos con datos válidos; coincidencia no equivale a probabilidad. ICON tiene menor alcance. AIFS sigue en evaluación.</p>
+</section>
 <details class="more-detail" id="pasos-panel"><summary>🌊 Estado de los pasos y mi acceso privado</summary>
 <section class="panel water-panel" id="pasos" aria-labelledby="pasos-heading">
   <div class="meta"><h2 id="pasos-heading">Estado de los pasos de Rosario</h2><span class="tag">Información comunitaria</span></div>
@@ -201,6 +220,7 @@ function chooseTemperatureReference(forecasts,skill,metric){
 }
 function render(){
  if(!latest)return;
+ renderTen();
  const localNow=currentLocal();const date=day==='today'?localNow:addDay(localNow,1);
  const vals=latest.days?.[date]||{};
  const valid=primaryModels.map(key=>vals[key]).filter(v=>v&&typeof v.rain_mm==='number');
@@ -231,6 +251,42 @@ function render(){
   const rain=el('div','rain');rain.append(el('div','n','Lluvia'),el('b','',v?formatNum(v.rain_mm,' mm'):'—'));
   card.append(lbl,temps,rain);rows.append(card);
  }
+}
+function renderTen(){
+ const root=$('forecast-ten');root.replaceChildren();
+ const today=currentLocal();
+ let availableDays=0;
+ for(let i=0;i<10;i++){
+  const date=addDay(today,i), vals=latest?.days?.[date]||{};
+  // La evaluación de errores existente corresponde a mañana, no a plazos largos.
+  const max=chooseTemperatureReference(vals,i<2?temperatureSkill:null,'tmax');
+  const min=chooseTemperatureReference(vals,i<2?temperatureSkill:null,'tmin');
+  const rain=primaryModels.filter(k=>Number.isFinite(vals[k]?.rain_mm)&&vals[k].rain_mm>=0&&vals[k].rain_mm<=3000)
+    .map(k=>({model:k,value:vals[k].rain_mm}));
+  if(max||min||rain.length)availableDays++;
+  const wet=rain.filter(v=>v.value>=0.2).length;
+  const row=el('tr');
+  const label=el('td');
+  const dateLabel=new Intl.DateTimeFormat('es-UY',{timeZone:'America/Montevideo',weekday:'short',day:'numeric',month:'short'})
+    .format(new Date(date+'T12:00:00Z'));
+  label.append(el('strong','',i===0?'Hoy':i===1?'Mañana':dateLabel));
+  if(i<2)label.append(el('small','',dateLabel));
+  const temp=el('td');
+  temp.append(el('b','',formatNum(max?.value,'°')+' / '+formatNum(min?.value,'°')),
+    el('small','',max&&min&&max.model===min.model?modelNames[max.model]:
+      (max?modelNames[max.model]:'—')+' / '+(min?modelNames[min.model]:'—')));
+  const precip=el('td');
+  if(rain.length){
+   const low=Math.min(...rain.map(v=>v.value)), high=Math.max(...rain.map(v=>v.value));
+   const fmtRain=v=>v.toLocaleString('es-UY',{maximumFractionDigits:2});
+   precip.append(el('b','',(low===high?fmtRain(low):fmtRain(low)+'–'+fmtRain(high))+' mm'),
+     el('small','',wet+'/'+rain.length+' prevén lluvia · '+rain.length+'/3 disponibles'));
+   precip.append(el('small','',rain.map(v=>modelNames[v.model]).join(' · ')));
+  }else precip.append(el('strong','','Sin datos'),el('small','','0/3 disponibles'));
+  row.append(label,temp,precip);root.append(row);
+ }
+ $('forecast-coverage').textContent=availableDays===10?'10 días con algún dato; la cobertura por modelo puede variar.':
+   availableDays+' de 10 días con datos. Los restantes no están disponibles todavía.';
 }
 const CURRENT_ESTIMATE_URL='https://api.open-meteo.com/v1/forecast?latitude=-34.312&longitude=-57.351&current=temperature_2m&timezone=UTC&forecast_days=1';
 let currentCheckedAt=0;
@@ -638,6 +694,7 @@ async function load(){
  }catch(e){
    $('status').className='notice error';$('status').textContent='No se pudieron cargar datos desde el servidor. Esta versión debe publicarse para activar la recopilación automática. No se mostrarán pronósticos inventados.';
    $('headline').textContent='Sin datos disponibles';$('agreement').textContent='La recopilación automática no está conectada o falló.';
+   latest=null;renderTen();
    $('day').textContent='Publicación pendiente';$('max').textContent='—';$('min').textContent='—';$('sources').replaceChildren(el('p','tiny','No se encontraron datos meteorológicos válidos.'));
  }finally{$('refresh').disabled=false;}
 }
