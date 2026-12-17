@@ -196,8 +196,8 @@
     ]
   },
   "history_from_utc": "2026-11-21T12:40:36Z",
-  "history_readings": 3649,
-  "history_to_utc": "2026-12-17T13:19:43Z",
+  "history_readings": 3672,
+  "history_to_utc": "2026-12-17T16:59:43Z",
   "issue_local_times": {
     "2026-11-23": {
       "aifs": "08:34",
@@ -348,15 +348,15 @@
     "aifs": {
       "hourly": {
         "bias_c": -0.73,
-        "mae_c": 1.67,
-        "n": 515,
+        "mae_c": 1.66,
+        "n": 519,
         "rmse_c": 2.2
       },
       "hourly_bias_by_period_c": {
         "madrugada": 0.12,
-        "mañana": -0.48,
+        "mañana": -0.5,
         "noche": -0.69,
-        "tarde": -1.92
+        "tarde": -1.88
       },
       "tmax": {
         "bias_c": -2.57,
@@ -374,15 +374,15 @@
     "ecmwf": {
       "hourly": {
         "bias_c": -1.21,
-        "mae_c": 1.79,
-        "n": 491,
-        "rmse_c": 2.35
+        "mae_c": 1.78,
+        "n": 495,
+        "rmse_c": 2.34
       },
       "hourly_bias_by_period_c": {
         "madrugada": -0.09,
         "mañana": -1.31,
         "noche": -1.35,
-        "tarde": -2.16
+        "tarde": -2.1
       },
       "tmax": {
         "bias_c": -2.88,
@@ -399,16 +399,16 @@
     },
     "gfs": {
       "hourly": {
-        "bias_c": -1.25,
-        "mae_c": 1.71,
-        "n": 515,
-        "rmse_c": 2.13
+        "bias_c": -1.22,
+        "mae_c": 1.72,
+        "n": 519,
+        "rmse_c": 2.14
       },
       "hourly_bias_by_period_c": {
         "madrugada": -0.93,
-        "mañana": -1.28,
+        "mañana": -1.26,
         "noche": -1.87,
-        "tarde": -0.94
+        "tarde": -0.83
       },
       "tmax": {
         "bias_c": -1.17,
@@ -427,14 +427,14 @@
       "hourly": {
         "bias_c": -0.91,
         "mae_c": 1.38,
-        "n": 515,
+        "n": 519,
         "rmse_c": 1.89
       },
       "hourly_bias_by_period_c": {
         "madrugada": 0.02,
-        "mañana": -1.42,
+        "mañana": -1.43,
         "noche": -0.73,
-        "tarde": -1.53
+        "tarde": -1.51
       },
       "tmax": {
         "bias_c": -2.1,
