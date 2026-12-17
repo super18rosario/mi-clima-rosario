@@ -6,6 +6,9 @@ async function panels(p,tag){
   for(const id of ['status','day','headline','max','max-model','min','min-model','now-meta','now-kind','rayos-state','rayos-time','pasos-updated','archive','evaluation','inia-state'])
     console.log(`[${tag}] #${id}: ${await t(p,'#'+id)}`);
   console.log(`[${tag}] fuentes: ${await t(p,'#sources')}`);
+  console.log(`[${tag}] diez-días: ${await t(p,'#forecast-coverage')}`);
+  for(const r of await p.$$eval('#forecast-ten tr',rs=>rs.map(r=>[...r.cells].map(c=>c.innerText.replace(/\s+/g,' ')).join(' ‖ ')))) console.log(`[${tag}] fila: ${r}`);
+  console.log(`[${tag}] anchos doc/vista: ${await p.evaluate(()=>[document.documentElement.scrollWidth,innerWidth].join('/'))}`);
   console.log(`[${tag}] pasos: ${(await p.$$eval('#pasos-list > *',n=>n.map(x=>x.textContent.trim().replace(/\s+/g,' ').slice(0,60)))).join(' || ')}`);
 }
 (async()=>{
