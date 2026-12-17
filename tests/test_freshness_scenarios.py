@@ -11,6 +11,7 @@ import pathlib
 import random
 import sys
 import unittest
+from unittest.mock import patch
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "scripts"))
 import freshness_gate as gate
@@ -158,7 +159,7 @@ class CollisionTests(unittest.TestCase):
         self.assertGreaterEqual(w.count("omitida", "clima", "pulso"), 1, w.log)  # duplicado absorbido
 
     def test_rayos_pulse_replaces_daily_cron_and_clima_recovers_observation(self):
-        w = self.collide(rayos_main=6 * 60 - 100)      # rayos en ventana: reemplaza a ambos
+        w = self.collide(rayos_main=6 * 60 - 90)      # rayos en ventana: reemplaza a ambos
         self.assertEqual(w.count("cancelada", "clima", "pulso"), 1, w.log)
         self.assertGreaterEqual(w.count("omitida", "rayos", "pulso"), 1, w.log)  # ya actualizado
         self.assertTrue(w.obs_done, w.log)
@@ -170,7 +171,7 @@ class CollisionTests(unittest.TestCase):
         original = gate.observation_pending
         gate.observation_pending = lambda now, fetched: False
         try:
-            w = self.collide(rayos_main=6 * 60 - 100)
+            w = self.collide(rayos_main=6 * 60 - 90)
         finally:
             gate.observation_pending = original
         self.assertEqual(w.obs_done, [], w.log)
@@ -193,7 +194,7 @@ class CollisionTests(unittest.TestCase):
         w = World()
         worst = run_world(w, minutes, jittered_pulses(minutes, seed=3), crons)
         # Frescura: umbral + una ventana + espera de un pulso con jitter + duración.
-        self.assertLessEqual(worst["rayos"], 90 + gate.WINDOW + 14 + 3, worst)
+        self.assertLessEqual(worst["rayos"], 80 + gate.WINDOW + 14 + 3, worst)
         self.assertLessEqual(worst["clima"], 210 + gate.WINDOW + 14 + 3, worst)
         # Observación diaria todos los días, aunque falte o se cancele el cron.
         for day in range(3):
@@ -203,6 +204,67 @@ class CollisionTests(unittest.TestCase):
         self.assertLessEqual(w.count("inicia", "rayos", "pulso"), 3 * 20)
         self.assertLessEqual(w.count("inicia", "clima", "pulso"), 3 * 10)
 
+
+class ReducedLightningGapTests(unittest.TestCase):
+    def test_regular_pulses_reduce_maximum_age_of_last_scene(self):
+        # Reproducir el desfase observado del pulso a la recopilación (>0 min),
+        # el barrido previo (~0,8 min en los datos reales) y el plazo de publicación.
+        # El cliente evalúa last_scene_utc, no generated_at_utc.
+        def simulate(threshold, collection_delay, publish_delay):
+            generated = at(collection_delay)
+            pages_generated = generated
+            scene_lag = 0.82
+            peaks = []
+            updates = 0
+            with patch.dict(gate.KINDS, {"rayos": ("data/lightning.json", "generated_at_utc", threshold)}):
+                for pulse in range(10, 48 * 60, 10):
+                    now = at(pulse)
+                    if not gate.decide("rayos", now, generated, pages_generated)[0]:
+                        continue
+                    # Sin solapamiento: en este escenario publica antes del siguiente pulso.
+                    publish_at = at(pulse + publish_delay)
+                    peak = (publish_at - pages_generated).total_seconds() / 60 + scene_lag
+                    peaks.append(peak)
+                    generated = pages_generated = at(pulse + collection_delay)
+                    updates += 1
+            return max(peaks), updates
+
+        for collection_delay, publish_delay in ((0.75, 2), (0.75, 4), (4, 6)):
+            with self.subTest(collection_delay=collection_delay, publish_delay=publish_delay):
+                old_peak, old_updates = simulate(90, collection_delay, publish_delay)
+                new_peak, new_updates = simulate(80, collection_delay, publish_delay)
+                self.assertGreater(old_peak, 100)
+                self.assertLessEqual(new_peak, 100)
+                self.assertAlmostEqual(old_peak - new_peak, 10)
+                self.assertGreater(new_updates, old_updates)
+                self.assertLessEqual(new_updates, old_updates * 1.15 + 1)
+
+    def test_new_threshold_when_clima_and_rayos_due_together(self):
+        w = World(clima=-210, rayos=-80)
+        w.pulse(0)
+        self.assertEqual(w.active[0]["kind"], "clima")
+        self.assertEqual(w.pending["kind"], "rayos")
+        w.tick(3)
+        self.assertEqual(w.active[0]["kind"], "rayos")
+        w.tick(4)
+        self.assertIsNone(w.active)
+        self.assertEqual(w.pages, w.main)
+        self.assertEqual(w.count("termina", "clima"), 1)
+        self.assertEqual(w.count("termina", "rayos"), 1)
+        w.pulse(10)
+        self.assertIsNone(w.active, w.log)
+
+    def test_revalidation_avoids_second_job_after_slow_collection(self):
+        w = World(clima=-20, rayos=-80, obs=-1)
+        with patch.dict(DURATION, {"rayos": 15}):
+            w.pulse(0)
+            w.pulse(10)
+            self.assertEqual(w.pending["kind"], "rayos")
+            w.tick(15)
+        self.assertIsNone(w.active)
+        self.assertEqual(w.count("inicia", "rayos"), 1)
+        self.assertEqual(w.count("omitida", "rayos"), 1)
+        self.assertEqual(w.count("termina", "rayos"), 1)
 
 class DegradedTests(unittest.TestCase):
     def test_pulses_omitted_for_hours_recover_when_they_return(self):
@@ -218,12 +280,12 @@ class DegradedTests(unittest.TestCase):
         pulses = jittered_pulses(2 * 1440, seed=11, period=15, jitter=4.9)
         w = World()
         worst = run_world(w, 2 * 1440, pulses)
-        self.assertLessEqual(worst["rayos"], 90 + gate.WINDOW + 20 + 3, worst)
+        self.assertLessEqual(worst["rayos"], 80 + gate.WINDOW + 20 + 3, worst)
 
     def test_pages_unreachable_uses_main_only(self):
         w = World(pages_reachable=False)
         worst = run_world(w, 1440, jittered_pulses(1440, seed=2))
-        self.assertLessEqual(worst["rayos"], 90 + gate.WINDOW + 14 + 3, worst)
+        self.assertLessEqual(worst["rayos"], 80 + gate.WINDOW + 14 + 3, worst)
 
     def test_corrupt_data_recovers_with_explicit_error(self):
         w = World(corrupt=("rayos",))

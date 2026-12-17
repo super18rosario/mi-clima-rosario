@@ -45,6 +45,7 @@ https://super18rosario.github.io/mi-clima-rosario/
 ## Concurrencia de workflows
 
 - `clima.yml` y `rayos.yml` comparten el grupo `mi-clima-publicar` (sin cancelar ejecuciones en curso): son los únicos que despliegan GitHub Pages y se sincronizan con `main` antes de armar la página.
+- La compuerta de frescura de rayos habilita la recopilación desde **80 minutos** de antigüedad del dato generado; el pulso de Rosario SC detecta cuándo corresponde. Se conserva el límite de 100 minutos desde el último barrido satelital en el cliente. El margen adicional reduce los huecos normales sin prometer disponibilidad ante fallos, demoras de cola o datos NOAA incompletos. No cambia el cron de respaldo ni las ventanas de reintento.
 - `rosariosc.yml` usa su propio grupo y **solo guarda datos** (no despliega Pages), para no esperar detrás de las tareas largas.
 - `recuperar-historico.yml` (manual) completa `data/rosariosc_history/` desde el historial git; comparte la cola de `rosariosc.yml`, así nunca escriben el CSV a la vez.
 - `pruebas.yml` ejecuta todas las pruebas en cada pull request, solo lectura.
