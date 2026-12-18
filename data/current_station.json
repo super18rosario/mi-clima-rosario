@@ -1,12 +1,12 @@
 {
   "schema": 1,
-  "source": "INUMET / INIA La Estanzuela",
+  "source": "INIA GRAS / La Estanzuela",
   "station_id": 584,
-  "station_name": "INIA La Estanzuela (Automática)",
+  "station_name": "INIA La Estanzuela",
   "location": "La Estanzuela, Colonia, Uruguay",
-  "source_url": "https://www.inumet.gub.uy/tiempo/estaciones-meteorologicas-automaticas",
-  "observed_at_utc": "2026-12-18T14:00:00Z",
-  "collected_at_utc": "2026-12-18T14:23:57.509520Z",
-  "temperature_c": 25.2,
+  "source_url": "https://gras.inia.uy/agroclima/INIA_WN/inia_le.htm",
+  "observed_at_utc": "2026-12-18T15:02:42Z",
+  "collected_at_utc": "2026-12-18T15:49:03.463268Z",
+  "temperature_c": 28.1,
   "observation": true
 }
