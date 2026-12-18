@@ -201,8 +201,8 @@
     ]
   },
   "history_from_utc": "2026-11-21T12:40:36Z",
-  "history_readings": 3756,
-  "history_to_utc": "2026-12-18T06:29:43Z",
+  "history_readings": 3779,
+  "history_to_utc": "2026-12-18T10:09:43Z",
   "issue_local_times": {
     "2026-11-23": {
       "aifs": "08:34",
@@ -358,14 +358,14 @@
   "models": {
     "aifs": {
       "hourly": {
-        "bias_c": -0.65,
+        "bias_c": -0.64,
         "mae_c": 1.68,
-        "n": 532,
-        "rmse_c": 2.21
+        "n": 536,
+        "rmse_c": 2.2
       },
       "hourly_bias_by_period_c": {
-        "madrugada": 0.16,
-        "mañana": -0.5,
+        "madrugada": 0.18,
+        "mañana": -0.46,
         "noche": -0.5,
         "tarde": -1.79
       },
@@ -384,14 +384,14 @@
     },
     "ecmwf": {
       "hourly": {
-        "bias_c": -1.14,
-        "mae_c": 1.77,
-        "n": 508,
-        "rmse_c": 2.33
+        "bias_c": -1.13,
+        "mae_c": 1.76,
+        "n": 512,
+        "rmse_c": 2.32
       },
       "hourly_bias_by_period_c": {
-        "madrugada": -0.07,
-        "mañana": -1.31,
+        "madrugada": -0.06,
+        "mañana": -1.29,
         "noche": -1.21,
         "tarde": -2.02
       },
@@ -411,13 +411,13 @@
     "gfs": {
       "hourly": {
         "bias_c": -1.09,
-        "mae_c": 1.78,
-        "n": 532,
-        "rmse_c": 2.25
+        "mae_c": 1.77,
+        "n": 536,
+        "rmse_c": 2.24
       },
       "hourly_bias_by_period_c": {
-        "madrugada": -0.9,
-        "mañana": -1.26,
+        "madrugada": -0.89,
+        "mañana": -1.25,
         "noche": -1.52,
         "tarde": -0.71
       },
@@ -436,14 +436,14 @@
     },
     "icon": {
       "hourly": {
-        "bias_c": -0.83,
-        "mae_c": 1.4,
-        "n": 532,
-        "rmse_c": 1.91
+        "bias_c": -0.81,
+        "mae_c": 1.41,
+        "n": 536,
+        "rmse_c": 1.92
       },
       "hourly_bias_by_period_c": {
-        "madrugada": 0.09,
-        "mañana": -1.43,
+        "madrugada": 0.13,
+        "mañana": -1.38,
         "noche": -0.57,
         "tarde": -1.45
       },
