@@ -1,22 +1,13 @@
 {
   "days": {
-    "2026-09-13": {
-      "rain_hours": 14,
+    "2026-09-14": {
+      "rain_hours": 21,
       "rain_mm": null,
       "rain_usable": false,
-      "temperature_hours": 13,
+      "temperature_hours": 20,
       "temperature_usable": false,
       "tmax_hourly": null,
       "tmin_hourly": null
-    },
-    "2026-09-14": {
-      "rain_hours": 24,
-      "rain_mm": 0.0,
-      "rain_usable": true,
-      "temperature_hours": 24,
-      "temperature_usable": true,
-      "tmax_hourly": 12.8,
-      "tmin_hourly": 3.2
     },
     "2026-09-15": {
       "rain_hours": 24,
@@ -829,7 +820,7 @@
       "tmin_hourly": null
     }
   },
-  "fetched_at_utc": "2026-12-17T13:27:08.481308Z",
+  "fetched_at_utc": "2026-12-18T06:31:19.850557Z",
   "reference_scope": "Estación cercana; NO es observación en Rosario",
   "schema": 1,
   "source": "INUMET",
