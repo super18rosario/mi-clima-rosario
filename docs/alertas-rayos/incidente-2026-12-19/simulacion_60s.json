@@ -1,0 +1,57 @@
+{
+  "cadence_s": 60,
+  "messages": [
+    {
+      "id": "2026-12-19T20:17:00Z-level-prealert",
+      "at": "2026-12-19T20:17:00Z",
+      "text": "Prealerta: rayos detectados por satélite a 49 km de Rosario."
+    },
+    {
+      "id": "2026-12-19T22:03:00Z-level-alert",
+      "at": "2026-12-19T22:03:00Z",
+      "text": "ALERTA: rayos a 24 km de Rosario. Buscá refugio."
+    },
+    {
+      "id": "2026-12-19T23:01:00Z-level-immediate",
+      "at": "2026-12-19T23:01:00Z",
+      "text": "ALERTA INMEDIATA: rayos a 10 km de Rosario. Refugiate ya."
+    }
+  ],
+  "levels_seen": [
+    "alert",
+    "immediate",
+    "no_detection_within_50km",
+    "prealert",
+    "unknown"
+  ],
+  "log_tail": [
+    {
+      "at": "2026-12-19T20:17:00Z",
+      "event": "delivered_to_provider",
+      "id": "2026-12-19T20:17:00Z-level-prealert",
+      "attempt": 1
+    },
+    {
+      "at": "2026-12-19T22:03:00Z",
+      "event": "enqueued",
+      "id": "2026-12-19T22:03:00Z-level-alert"
+    },
+    {
+      "at": "2026-12-19T22:03:00Z",
+      "event": "delivered_to_provider",
+      "id": "2026-12-19T22:03:00Z-level-alert",
+      "attempt": 1
+    },
+    {
+      "at": "2026-12-19T23:01:00Z",
+      "event": "enqueued",
+      "id": "2026-12-19T23:01:00Z-level-immediate"
+    },
+    {
+      "at": "2026-12-19T23:01:00Z",
+      "event": "delivered_to_provider",
+      "id": "2026-12-19T23:01:00Z-level-immediate",
+      "attempt": 1
+    }
+  ]
+}
