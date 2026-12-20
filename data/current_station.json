@@ -1,12 +1,12 @@
 {
   "schema": 1,
-  "source": "INUMET / Colonia G3",
-  "station_id": 594,
-  "station_name": "Colonia G3",
-  "location": "Colonia, Uruguay",
+  "source": "INUMET / Cardona G4",
+  "station_id": 1737,
+  "station_name": "Cardona G4",
+  "location": "Cardona, Soriano, Uruguay",
   "source_url": "https://www.inumet.gub.uy/tiempo/estaciones-meteorologicas-automaticas",
-  "observed_at_utc": "2026-12-20T08:00:00Z",
-  "collected_at_utc": "2026-12-20T08:31:05.522227Z",
-  "temperature_c": 20.6,
+  "observed_at_utc": "2026-12-20T09:00:00Z",
+  "collected_at_utc": "2026-12-20T10:01:20.457409Z",
+  "temperature_c": 19.3,
   "observation": true
 }
