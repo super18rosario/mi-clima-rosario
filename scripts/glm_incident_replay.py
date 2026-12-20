@@ -196,7 +196,7 @@ def run(start, end, outdir, opener=urllib.request.urlopen):
         w = csv.writer(fh)
         w.writerow(["flash_first_event_utc", "lat", "lon", "km", "scene_start_utc", "available_utc"])
         for f in sorted(flashes, key=lambda f: f["time"]):
-            w.writerow([iso(f["time"]), f"{f['lat']:.4f}", f"{f['lon']:.4f}", f"{f['km']:.2f}",
+            w.writerow([iso(f["time"]), f"{f['lat']:.4f}", f"{f['lon']:.4f}", repr(f["km"]),
                         iso(f["scene"]), iso(f["available"])])
     gaps = find_gaps(scenes, start, end)
     lat = sorted((sc["modified"] - sc["end"]).total_seconds() for sc in scenes)

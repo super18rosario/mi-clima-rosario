@@ -1,5 +1,6 @@
 {
   "cadence_s": 60,
+  "device_acks": true,
   "messages": [
     {
       "id": "2026-12-19T20:17:00Z-level-prealert",
@@ -26,21 +27,15 @@
   ],
   "log_tail": [
     {
-      "at": "2026-12-19T20:17:00Z",
-      "event": "delivered_to_provider",
-      "id": "2026-12-19T20:17:00Z-level-prealert",
-      "attempt": 1
-    },
-    {
-      "at": "2026-12-19T22:03:00Z",
-      "event": "enqueued",
-      "id": "2026-12-19T22:03:00Z-level-alert"
-    },
-    {
       "at": "2026-12-19T22:03:00Z",
       "event": "delivered_to_provider",
       "id": "2026-12-19T22:03:00Z-level-alert",
       "attempt": 1
+    },
+    {
+      "at": "2026-12-19T22:03:00Z",
+      "event": "acked",
+      "id": "2026-12-19T22:03:00Z-level-alert"
     },
     {
       "at": "2026-12-19T23:01:00Z",
@@ -52,6 +47,11 @@
       "event": "delivered_to_provider",
       "id": "2026-12-19T23:01:00Z-level-immediate",
       "attempt": 1
+    },
+    {
+      "at": "2026-12-19T23:01:00Z",
+      "event": "acked",
+      "id": "2026-12-19T23:01:00Z-level-immediate"
     }
   ]
 }

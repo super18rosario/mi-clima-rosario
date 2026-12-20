@@ -16,7 +16,8 @@ Ciclo (`step`), pensado para correr cada 1 minuto o por evento de NOAA:
    degradación y solo cierra el episodio tras 20 min con cobertura completa
    sin detecciones (texto explícito: no es un cese oficial).
 4. deliver: bandeja de salida idempotente con reintentos con backoff, registro
-   de cada intento y confirmación (ack) del dispositivo.
+   de cada intento, reenvío si no hay confirmación (ack) del dispositivo,
+   expiración de avisos viejos y estado guardado de forma atómica.
 """
 import datetime as dt
 import json
@@ -36,13 +37,16 @@ CLOSE_AFTER = dt.timedelta(minutes=20)
 KEEP_FLASHES = dt.timedelta(minutes=60)
 KEEP_SCENES = dt.timedelta(hours=3)
 BACKOFF = (30, 60, 120, 300, 600)         # segundos entre reintentos de entrega
+ACK_TIMEOUT = dt.timedelta(minutes=5)     # aceptado sin ack: se reenvía (recordatorio)
+MAX_RESENDS = 2
+EXPIRE_AFTER = dt.timedelta(minutes=30)   # un aviso no entregado no se envía como actual
 RANK = {"no_detection_within_50km": 0, "prealert": 1, "alert": 2, "immediate": 3}
 TEXT = {
     "prealert": "Prealerta: rayos detectados por satélite a {km} km de Rosario.",
     "alert": "ALERTA: rayos a {km} km de Rosario. Buscá refugio.",
     "immediate": "ALERTA INMEDIATA: rayos a {km} km de Rosario. Refugiate ya.",
-    "degraded": "Servicio de rayos degradado desde {since}: sin datos satelitales fiables. "
-                "Esto NO significa que no haya peligro.",
+    "degraded": "Servicio de rayos degradado desde {since}: cobertura satelital incompleta o "
+                "sin datos. Esto NO significa que no haya peligro.",
     "closed": "Sin detecciones a 50 km durante 20 min con cobertura completa. "
               "No es un cese oficial; consultá INUMET.",
 }
@@ -51,7 +55,7 @@ TEXT = {
 def new_state():
     return {"schema": 1, "scenes": {}, "flashes": [], "outbox": [], "log": [],
             "episode": {"active": False, "notified_rank": -1, "quiet_since": None,
-                        "unknown_since": None, "degraded_notified": False}}
+                        "degraded_since": None, "degraded_notified": False}}
 
 
 def _log(state, now, event, **data):
@@ -84,7 +88,8 @@ def ingest(state, items, fetch, now):
             _log(state, now, "scene_error", key=key, attempt=rec["attempts"], error=type(exc).__name__)
             continue
         rec["readable"], rec["read_at"] = True, iso(now)
-        state["flashes"].extend([iso(t), round(km, 2), key] for t, km in found)
+        # Precisión completa: no redondear antes de clasificar (límites 50/25/10).
+        state["flashes"].extend([iso(t), float(km), key] for t, km in found)
     state["scenes"] = {k: r for k, r in state["scenes"].items() if now - parse_utc(r["end"]) <= KEEP_SCENES}
     state["flashes"] = [f for f in state["flashes"] if now - parse_utc(f[0]) <= KEEP_FLASHES]
 
@@ -116,27 +121,39 @@ def _enqueue(state, now, kind, level, km=None):
     msg_id = f"{iso(now)}-{kind}-{level}"
     if any(m["id"] == msg_id for m in state["outbox"]):
         return
+    if kind == "level":  # un aviso mayor deja obsoletos los menores aún no entregados
+        for m in state["outbox"]:
+            if m["kind"] == "level" and not m["delivered"] and not m.get("expired"):
+                m["expired"] = "superseded"
+                _log(state, now, "superseded", id=m["id"], by=msg_id)
     state["outbox"].append({"id": msg_id, "kind": kind, "level": level,
                             "text": TEXT[level if kind == "level" else kind].format(
                                 km=None if km is None else f"{km:.0f}",
-                                since=state["episode"]["unknown_since"]),
+                                since=state["episode"]["degraded_since"]),
                             "created": iso(now), "attempts": 0, "next_try": iso(now),
-                            "delivered": None, "acked": None, "errors": []})
+                            "delivered": None, "acked": None, "resends": 0,
+                            "expired": None, "errors": []})
     _log(state, now, "enqueued", id=msg_id)
 
 
 def decide(state, result, now):
+    """Separa calidad de cobertura (degradado) de nivel de peligro."""
     ep = state["episode"]
     level = result.get("level")
-    if level == "unknown":
-        ep["unknown_since"] = ep["unknown_since"] or iso(now)
-        if not ep["degraded_notified"] and now - parse_utc(ep["unknown_since"]) >= DEGRADED_AFTER:
+    degraded = level == "unknown" or result.get("degraded", True) is not False
+    if degraded:
+        # Sin cobertura completa nunca corre el plazo de cierre (20 min continuos).
+        ep["quiet_since"] = None
+        ep["degraded_since"] = ep["degraded_since"] or iso(now)
+        if not ep["degraded_notified"] and now - parse_utc(ep["degraded_since"]) >= DEGRADED_AFTER:
             ep["degraded_notified"] = True
             _enqueue(state, now, "degraded", "degraded")
+    else:
+        if ep["degraded_notified"]:
+            _log(state, now, "recovered", after=ep["degraded_since"])
+        ep["degraded_since"], ep["degraded_notified"] = None, False
+    if level == "unknown":
         return
-    if ep["degraded_notified"]:
-        _log(state, now, "recovered", after=ep["unknown_since"])
-    ep["unknown_since"], ep["degraded_notified"] = None, False
     rank = RANK[level]
     if rank >= 1:
         ep["quiet_since"] = None
@@ -144,8 +161,8 @@ def decide(state, result, now):
             ep["active"], ep["notified_rank"] = True, rank
             _enqueue(state, now, "level", level, result.get("closest_km"))
         return
-    # no_detection_within_50km con cobertura completa (la política garantiza eso).
-    if ep["active"]:
+    # no_detection_within_50km: la política (#11) solo lo da con cobertura completa.
+    if ep["active"] and not degraded:
         ep["quiet_since"] = ep["quiet_since"] or iso(now)
         if now - parse_utc(ep["quiet_since"]) >= CLOSE_AFTER:
             _enqueue(state, now, "closed", "closed")
@@ -153,9 +170,29 @@ def decide(state, result, now):
 
 
 def deliver(state, transport, now):
-    """transport(message) -> None si el proveedor aceptó; excepción si falló."""
+    """Entrega al menos una vez: transport(message) -> None si el proveedor aceptó.
+
+    message["id"] es estable entre reintentos y reenvíos: el transporte real debe
+    usarlo como clave de idempotencia del proveedor cuando exista. Si el proceso cae
+    entre la aceptación y save_state, el mensaje se reenviará con el mismo id.
+    """
     for m in state["outbox"]:
-        if m["delivered"] or parse_utc(m["next_try"]) > now:
+        if m.get("expired") or m["acked"]:
+            continue
+        if m["delivered"]:
+            # Aceptado por el proveedor sin confirmación del dispositivo: recordatorio.
+            if (m["kind"] != "closed" and m["resends"] < MAX_RESENDS
+                    and now - parse_utc(m["delivered"]) >= ACK_TIMEOUT):
+                m["resends"] += 1
+                m["delivered"], m["next_try"] = None, iso(now)
+                _log(state, now, "resend_no_ack", id=m["id"], resend=m["resends"])
+            else:
+                continue
+        if now - parse_utc(m["created"]) > EXPIRE_AFTER:
+            m["expired"] = "too_old"
+            _log(state, now, "expired", id=m["id"])
+            continue
+        if parse_utc(m["next_try"]) > now:
             continue
         m["attempts"] += 1
         try:
@@ -173,11 +210,24 @@ def deliver(state, transport, now):
 def ack(state, msg_id, now):
     """Confirmación del dispositivo (distinta de la aceptación del proveedor)."""
     for m in state["outbox"]:
-        if m["id"] == msg_id and m["delivered"] and not m["acked"]:
+        if m["id"] == msg_id and not m["acked"] and (m["delivered"] or m["resends"]):
             m["acked"] = iso(now)
             _log(state, now, "acked", id=msg_id)
             return True
     return False
+
+
+def save_state(state, path):
+    """Escritura atómica (archivo temporal + rename): nunca deja un estado a medias."""
+    path = pathlib.Path(path)
+    tmp = path.with_suffix(path.suffix + ".tmp")
+    tmp.write_text(json.dumps(state, ensure_ascii=False), encoding="utf-8")
+    tmp.replace(path)
+
+
+def load_state(path):
+    path = pathlib.Path(path)
+    return json.loads(path.read_text(encoding="utf-8")) if path.exists() else new_state()
 
 
 def step(state, items, fetch, policy, transport, now):

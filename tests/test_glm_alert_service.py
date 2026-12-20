@@ -39,12 +39,13 @@ def scenes_until(now, since=T0 - dt.timedelta(minutes=10), latency=11, skip=()):
 class ScriptedPolicy:
     """Doble de prueba: registra observaciones y devuelve el nivel indicado."""
 
-    def __init__(self, level="no_detection_within_50km", km=None):
-        self.level, self.km, self.seen = level, km, []
+    def __init__(self, level="no_detection_within_50km", km=None, degraded=None):
+        self.level, self.km, self.degraded, self.seen = level, km, degraded, []
 
     def __call__(self, obs, now):
         self.seen.append(obs)
-        return {"level": self.level, "closest_km": self.km, "degraded": not obs["coverage_complete"]}
+        degraded = (not obs["coverage_complete"]) if self.degraded is None else self.degraded
+        return {"level": self.level, "closest_km": self.km, "degraded": degraded}
 
 
 class Recorder:
@@ -58,8 +59,14 @@ class Recorder:
         self.sent.append(message["id"])
 
 
-def run(state, policy, transport, now, fetch=lambda k: [], skip=()):
-    return svc.step(state, scenes_until(now, skip=skip), fetch, policy, transport, now)
+def run(state, policy, transport, now, fetch=lambda k: [], skip=(), autoack=True):
+    """autoack: el dispositivo confirma todo lo entregado (pruebas de episodio)."""
+    out = svc.step(state, scenes_until(now, skip=skip), fetch, policy, transport, now)
+    if autoack:
+        for m in state["outbox"]:
+            if m["delivered"] and not m["acked"]:
+                svc.ack(state, m["id"], now)
+    return out
 
 
 class ReplayHelpers(unittest.TestCase):
@@ -186,7 +193,7 @@ class EpisodeAndDeliveryTests(unittest.TestCase):
     def test_delivery_retries_with_backoff_then_ack(self):
         st, tx = svc.new_state(), Recorder(fail_times=2)
         now = T0 + dt.timedelta(minutes=10)
-        run(st, ScriptedPolicy("immediate", 4), tx, now)
+        run(st, ScriptedPolicy("immediate", 4), tx, now, autoack=False)
         m = st["outbox"][0]
         self.assertEqual((m["attempts"], m["delivered"]), (1, None))
         svc.deliver(st, tx, now + dt.timedelta(seconds=10))
@@ -206,6 +213,94 @@ class EpisodeAndDeliveryTests(unittest.TestCase):
             st = svc.new_state()
             run(st, ScriptedPolicy("alert", 12), svc.FileTransport(path), T0 + dt.timedelta(minutes=10))
             self.assertIn("ALERTA", path.read_text())
+
+
+
+class RegressionChatGPTAudit(unittest.TestCase):
+    """Hallazgos de la auditoría de ChatGPT sobre 6e21355 (Issue #4)."""
+
+    def test_unknown_interrupts_quiet_period(self):
+        st, tx = svc.new_state(), Recorder()
+        run(st, ScriptedPolicy("alert", 20), tx, T0 + dt.timedelta(minutes=10))
+        for m in range(11, 21):
+            run(st, ScriptedPolicy(), tx, T0 + dt.timedelta(minutes=m))
+        for m in range(21, 31):
+            run(st, ScriptedPolicy("unknown"), tx, T0 + dt.timedelta(minutes=m))
+        for m in range(31, 51):  # 19 min de cobertura completa tras el corte
+            run(st, ScriptedPolicy(), tx, T0 + dt.timedelta(minutes=m))
+            if m < 51 - 1:
+                self.assertFalse(any("closed" in x for x in tx.sent), f"cerró en min {m}")
+        run(st, ScriptedPolicy(), tx, T0 + dt.timedelta(minutes=51))
+        self.assertTrue(any("closed" in x for x in tx.sent))
+
+    def test_positive_with_partial_coverage_starts_degradation_watch(self):
+        st, tx = svc.new_state(), Recorder()
+        for m in range(10, 21):
+            run(st, ScriptedPolicy("alert", 18, degraded=True), tx, T0 + dt.timedelta(minutes=m))
+        kinds = [m["kind"] for m in st["outbox"]]
+        self.assertEqual(kinds, ["level", "degraded"])
+
+    def test_degraded_positive_never_counts_as_quiet(self):
+        st, tx = svc.new_state(), Recorder()
+        run(st, ScriptedPolicy("alert", 18), tx, T0 + dt.timedelta(minutes=10))
+        for m in range(11, 60):
+            run(st, ScriptedPolicy(degraded=True), tx, T0 + dt.timedelta(minutes=m))
+        self.assertFalse(any(m["kind"] == "closed" for m in st["outbox"]))
+
+    def test_accepted_without_ack_is_resent_with_same_id_then_stops(self):
+        st, tx = svc.new_state(), Recorder()
+        now = T0 + dt.timedelta(minutes=10)
+        run(st, ScriptedPolicy("immediate", 4), tx, now, autoack=False)
+        for s in range(1, 25):
+            svc.deliver(st, tx, now + dt.timedelta(minutes=s))
+        m = st["outbox"][0]
+        self.assertEqual(tx.sent, [m["id"]] * (1 + svc.MAX_RESENDS))
+        self.assertTrue(svc.ack(st, m["id"], now + dt.timedelta(minutes=26)))
+
+    def test_ack_stops_resends(self):
+        st, tx = svc.new_state(), Recorder()
+        now = T0 + dt.timedelta(minutes=10)
+        run(st, ScriptedPolicy("alert", 12), tx, now, autoack=False)
+        svc.ack(st, st["outbox"][0]["id"], now + dt.timedelta(minutes=1))
+        for s in range(2, 30):
+            svc.deliver(st, tx, now + dt.timedelta(minutes=s))
+        self.assertEqual(len(tx.sent), 1)
+
+    def test_undelivered_alert_expires_instead_of_arriving_late(self):
+        st, tx = svc.new_state(), Recorder(fail_times=10**6)
+        now = T0 + dt.timedelta(minutes=10)
+        run(st, ScriptedPolicy("alert", 12), tx, now)
+        tx.fail_times = 0
+        svc.deliver(st, tx, now + dt.timedelta(minutes=31))
+        self.assertEqual(tx.sent, [])
+        self.assertEqual(st["outbox"][0]["expired"], "too_old")
+
+    def test_higher_level_supersedes_pending_lower(self):
+        st, tx = svc.new_state(), Recorder(fail_times=10**6)
+        run(st, ScriptedPolicy("prealert", 40), tx, T0 + dt.timedelta(minutes=10))
+        run(st, ScriptedPolicy("immediate", 5), tx, T0 + dt.timedelta(minutes=11))
+        tx.fail_times = 0
+        svc.deliver(st, tx, T0 + dt.timedelta(minutes=20))
+        self.assertEqual([x.split("-level-")[1] for x in tx.sent], ["immediate"])
+        self.assertEqual(st["outbox"][0]["expired"], "superseded")
+
+    def test_state_saved_atomically_and_reloaded(self):
+        st, tx = svc.new_state(), Recorder()
+        run(st, ScriptedPolicy("alert", 12), tx, T0 + dt.timedelta(minutes=10), autoack=False)
+        with tempfile.TemporaryDirectory() as d:
+            path = pathlib.Path(d) / "estado.json"
+            svc.save_state(st, path)
+            self.assertEqual(sorted(p.name for p in pathlib.Path(d).iterdir()), ["estado.json"])
+            again = svc.load_state(path)
+            svc.deliver(again, tx, T0 + dt.timedelta(minutes=11))
+            self.assertEqual(len(tx.sent), 1, "lo ya aceptado no se reenvía antes del plazo de ack")
+            self.assertEqual(svc.load_state(pathlib.Path(d) / "no").get("schema"), 1)
+
+    def test_distance_precision_kept_until_policy(self):
+        st, now = svc.new_state(), T0 + dt.timedelta(minutes=10)
+        k = key_at(now - dt.timedelta(minutes=2))
+        svc.ingest(st, scenes_until(now), lambda key: [(now - dt.timedelta(minutes=2), 50.004)] if key == k else [], now)
+        self.assertEqual(svc.observe(st, now)["distances_km"], [50.004])
 
 
 POLICY = ROOT / "scripts" / "lightning_alert_policy.py"

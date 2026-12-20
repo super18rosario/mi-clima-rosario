@@ -6,7 +6,7 @@ Cada escena solo se "ve" a partir de su LastModified real en S3, como la vería
 un servicio en vivo. La política se importa del PR #11 (lightning_alert_policy)
 desde la carpeta indicada; no se copia aquí. Transporte sandbox: ningún envío real.
 
-Uso: python3 scripts/glm_alert_simulate.py replay/ carpeta_con_politica/ [cadencia_s]
+Uso: python3 scripts/glm_alert_simulate.py replay/ carpeta_con_politica/ [cadencia_s] [sin-ack]
 """
 import csv
 import datetime as dt
@@ -30,7 +30,7 @@ def load_replay(folder):
     return scenes, flashes
 
 
-def simulate(scenes, flashes, policy, start, end, cadence_s=60, outbox_path=None, fail_until=None):
+def simulate(scenes, flashes, policy, start, end, cadence_s=60, outbox_path=None, fail_until=None, device_acks=True):
     state = svc.new_state()
     sent = []
 
@@ -47,6 +47,10 @@ def simulate(scenes, flashes, policy, start, end, cadence_s=60, outbox_path=None
         visible = [(r["key"], parse_utc(r["s3_last_modified_utc"])) for r in scenes
                    if parse_utc(r["s3_last_modified_utc"]) <= now]
         obs, result = svc.step(state, visible, lambda k: flashes.get(k, []), policy, transport, now)
+        if device_acks:  # el dispositivo confirma en el mismo ciclo; sin ack habría reenvíos
+            for m in state["outbox"]:
+                if m["delivered"] and not m["acked"]:
+                    svc.ack(state, m["id"], now)
         timeline.append({"at": svc.iso(now), "level": result.get("level"),
                          "closest_km": result.get("closest_km"), "complete": obs["coverage_complete"]})
         now += dt.timedelta(seconds=cadence_s)
@@ -62,7 +66,8 @@ if __name__ == "__main__":
     scenes, flashes = load_replay(sys.argv[1])
     t0 = min(parse_utc(r["scene_start_utc"]) for r in scenes)
     t1 = max(parse_utc(r["s3_last_modified_utc"]) for r in scenes)
-    state, sent, timeline = simulate(scenes, flashes, policy, t0, t1, cadence)
-    print(json.dumps({"cadence_s": cadence, "messages": sent,
+    acks = not (len(sys.argv) > 4 and sys.argv[4] == "sin-ack")
+    state, sent, timeline = simulate(scenes, flashes, policy, t0, t1, cadence, device_acks=acks)
+    print(json.dumps({"cadence_s": cadence, "device_acks": acks, "messages": sent,
                       "levels_seen": sorted({t["level"] for t in timeline}),
                       "log_tail": state["log"][-5:]}, indent=2, ensure_ascii=False))

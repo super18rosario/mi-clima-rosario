@@ -21,10 +21,10 @@ Todas las horas están en **hora de Uruguay (UY, UTC−3)**, salvo que diga UTC.
 | Publicado | Producción ≤50 / ≤150 / mín. | Reconstrucción |
 |---|---|---|
 | `f002cd4` (escena 17:10:20) | 0 / 176 / 57,6 km | 0 / 176 / 57,6 km |
-| `75a5e1e` (escena 18:40:20) | 177 / 259 / 33,0 km | 178* / 259 / 33,0 km |
+| `75a5e1e` (escena 18:40:20) | 177 / 259 / 33,0 km | 177 / 259 / 33,0 km |
 | `c7459b0` (escena 19:31:00) | 289 / 292 / 14,1 km | 289 / 292 / 14,1 km |
 
-\* Un destello está en 50,00 km y el CSV redondea a 2 decimales. No es una discrepancia de datos.
+Las distancias se guardan con precisión completa. Una primera versión las redondeaba a 2 decimales y daba 178 por un destello en 50,004 km; corregido tras la auditoría de ChatGPT.
 
 ### Cruces de umbral (hora real del destello)
 
@@ -114,12 +114,18 @@ El servicio es independiente del panel, de Pages y del pronóstico. La política
 **Episodio**
 - Avisa una vez por cada nivel nuevo, al instante.
 - No repite avisos ni los degrada con ruido.
-- Avisa de **servicio degradado** tras 10 min de `unknown` («NO significa que no haya peligro»).
-- Cierra el episodio solo tras 20 min sin detecciones y con cobertura completa («no es un cese oficial»).
+- La **calidad de cobertura** se vigila aparte del **nivel de peligro**.
+- Avisa de **servicio degradado** tras 10 min de `unknown` **o** de cobertura incompleta, aunque haya un nivel positivo («NO significa que no haya peligro»).
+- Cierra el episodio solo tras **20 min continuos** sin detecciones y con cobertura completa («no es un cese oficial»). Cualquier minuto degradado reinicia el plazo.
 
 **Entrega**
-- La bandeja de salida es idempotente: cada mensaje tiene un id único y no se envía dos veces.
+- La entrega es **al menos una vez**. Cada mensaje tiene un id estable entre reintentos y reenvíos, que el transporte real debe usar como clave de idempotencia del proveedor.
+- Si el proceso cae entre la aceptación del proveedor y el guardado del estado, el mensaje puede repetirse con el mismo id. Es una limitación documentada.
+- El estado se guarda de forma atómica (archivo temporal + rename).
 - Reintentos con backoff de 30 s, 60 s, 120 s, 300 s y 600 s.
+- **Aceptado sin ack:** se reenvía a los 5 min, hasta 2 veces.
+- **No entregado en 30 min:** expira; nunca llega tarde como si fuera actual.
+- **Un nivel mayor** deja obsoletos los avisos menores aún no entregados.
 - Cada intento queda registrado.
 - La **aceptación del proveedor** se registra aparte de la **confirmación (ack)** del dispositivo.
 - El único transporte incluido escribe en un archivo local.
@@ -133,6 +139,8 @@ Cada escena se usa recién desde su `LastModified` real, con la política del PR
 | 1 min | 17:17 | 19:03 | 20:01 |
 | 5 min | 17:20 | 19:05 | 20:05 |
 | **Sitio actual** | 18:41 (solo si se recargaba la página) | — | — |
+
+La simulación supone que el dispositivo confirma al recibir. Sin confirmación (`simulacion_60s_sin_ack.json`) cada aviso se reenvía 2 veces, a los 5 y a los 10 min.
 
 Los resultados están en `incidente-2026-12-19/simulacion_60s.json` y `simulacion_300s.json`.
 
@@ -162,7 +170,7 @@ Los resultados están en `incidente-2026-12-19/simulacion_60s.json` y `simulacio
 
 ## 6. Pruebas sandbox (`tests/test_glm_alert_service.py`)
 
-**17 pruebas, sin red ni secretos:**
+**26 pruebas, sin red ni secretos:**
 - deduplicación y huecos;
 - demora del proveedor fuera de tolerancia;
 - reintento de escenas;
@@ -172,11 +180,12 @@ Los resultados están en `incidente-2026-12-19/simulacion_60s.json` y `simulacio
 - cierre a los 20 min;
 - cero sin episodio = ningún mensaje;
 - backoff, entrega y ack por separado;
+- regresiones de la auditoría de ChatGPT (9): un `unknown` interrumpe el plazo de cierre; un positivo degradado activa la vigilancia y nunca cuenta como calma; reenvío sin ack con el mismo id; expiración; reemplazo por un nivel mayor; guardado atómico; precisión de distancia. Con el código anterior fallan 8 de 9; la novena es una salvaguarda;
 - transporte local.
 
 **Prueba de punta a punta (E2E) con la política del PR #11:** se activa sola si `scripts/lightning_alert_policy.py` existe. Corrida localmente con `5e4a1fe`: OK.
 
-**Suite completa del repo:** 218 pruebas OK, con 1 omitida en esta rama sin el PR #11.
+**Suite completa del repo:** 227 pruebas OK, con 1 omitida en esta rama sin el PR #11.
 
 ## 7. Reproducir
 
