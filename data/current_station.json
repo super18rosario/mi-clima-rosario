@@ -5,8 +5,8 @@
   "station_name": "Colonia G3",
   "location": "Colonia, Uruguay",
   "source_url": "https://www.inumet.gub.uy/tiempo/estaciones-meteorologicas-automaticas",
-  "observed_at_utc": "2026-12-20T06:00:00Z",
-  "collected_at_utc": "2026-12-20T06:31:12.470690Z",
-  "temperature_c": 21.4,
+  "observed_at_utc": "2026-12-20T08:00:00Z",
+  "collected_at_utc": "2026-12-20T08:31:05.522227Z",
+  "temperature_c": 20.6,
   "observation": true
 }
