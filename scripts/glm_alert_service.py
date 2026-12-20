@@ -135,7 +135,8 @@ def _enqueue(state, now, kind, level, km=None):
     # reemplaza niveles menores y cierres viejos; un cierre reemplaza niveles pendientes.
     stale = {"level": ("level", "closed"), "closed": ("level",)}.get(kind, ())
     for m in state["outbox"]:
-        if m["kind"] in stale and not m["delivered"] and not m.get("expired") and not m["acked"]:
+        # También los ya aceptados sin ack: así nunca se reenvían después del nuevo.
+        if m["kind"] in stale and not m.get("expired") and not m["acked"]:
             m["expired"] = "superseded"
             _log(state, now, "superseded", id=m["id"], by=msg_id)
     state["outbox"].append({"id": msg_id, "kind": kind, "level": level,
@@ -143,8 +144,8 @@ def _enqueue(state, now, kind, level, km=None):
                                 km=None if km is None else f"{km:.0f}",
                                 since=state["episode"]["degraded_since"]),
                             "created": iso(now), "attempts": 0, "next_try": iso(now),
-                            "delivered": None, "acked": None, "resends": 0,
-                            "expired": None, "errors": []})
+                            "pending_send": True, "delivered": None, "accepted": [],
+                            "acked": None, "resends": 0, "expired": None, "errors": []})
     _log(state, now, "enqueued", id=msg_id)
 
 
@@ -188,19 +189,39 @@ def decide(state, result, now):
             ep.update(active=False, notified_rank=-1, quiet_since=None)
 
 
+def _invalid_reason(state, m, now):
+    """Vigencia de un aviso no confirmado, revalidada contra el estado actual."""
+    ep = state["episode"]
+    if now - parse_utc(m["created"]) > EXPIRE_AFTER:
+        return "too_old"
+    if m["kind"] == "level":
+        if not ep["active"]:
+            return "episode_ended"
+        if RANK[m["level"]] < ep["notified_rank"]:
+            return "superseded"
+    if m["kind"] == "degraded" and not ep["degraded_notified"]:
+        return "recovered"
+    if m["kind"] == "closed" and ep["active"]:
+        return "superseded"
+    return None
+
+
 def expire_old(state, now):
-    """Vence avisos no entregados de más de 30 min (antes de decidir, en cada ciclo)."""
+    """Invalida avisos vencidos u obsoletos, aceptados o no, antes de decidir y de enviar."""
     ep = state["episode"]
     for m in state["outbox"]:
-        if m.get("expired") or m["acked"] or m["delivered"]:
+        if m.get("expired") or m["acked"]:
             continue
-        if now - parse_utc(m["created"]) > EXPIRE_AFTER:
-            m["expired"] = "too_old"
-            _log(state, now, "expired", id=m["id"])
-            if m["kind"] == "level" and ep["active"] and RANK[m["level"]] >= ep["notified_rank"]:
-                # Si el peligro persiste, decide() emite un aviso nuevo con la hora actual.
-                ep["notified_rank"] = -1
-                _log(state, now, "rearmed_after_expiry", id=m["id"])
+        reason = _invalid_reason(state, m, now)
+        if not reason:
+            continue
+        m["expired"] = reason
+        _log(state, now, "invalidated", id=m["id"], reason=reason)
+        if (reason == "too_old" and m["kind"] == "level" and ep["active"]
+                and RANK[m["level"]] >= ep["notified_rank"]):
+            # Si el peligro persiste, decide() emite un aviso nuevo con hora y distancia actuales.
+            ep["notified_rank"] = -1
+            _log(state, now, "rearmed_after_expiry", id=m["id"])
 
 
 def deliver(state, transport, now):
@@ -209,21 +230,28 @@ def deliver(state, transport, now):
     message["id"] es estable entre reintentos y reenvíos: el transporte real debe
     usarlo como clave de idempotencia del proveedor cuando exista. Si el proceso cae
     entre la aceptación y save_state, el mensaje se reenviará con el mismo id.
+    El historial de aceptaciones (accepted) se guarda aparte del estado de reintento
+    (pending_send); la vigencia se revalida justo antes de cada envío.
     """
     expire_old(state, now)
     for m in state["outbox"]:
         if m.get("expired") or m["acked"]:
             continue
-        if m["delivered"]:
+        if not m["pending_send"]:
             # Aceptado por el proveedor sin confirmación del dispositivo: recordatorio.
             if (m["kind"] != "closed" and m["resends"] < MAX_RESENDS
-                    and now - parse_utc(m["delivered"]) >= ACK_TIMEOUT):
+                    and now - parse_utc(m["accepted"][-1]) >= ACK_TIMEOUT):
                 m["resends"] += 1
-                m["delivered"], m["next_try"] = None, iso(now)
+                m["pending_send"], m["next_try"] = True, iso(now)
                 _log(state, now, "resend_no_ack", id=m["id"], resend=m["resends"])
             else:
                 continue
         if parse_utc(m["next_try"]) > now:
+            continue
+        reason = _invalid_reason(state, m, now)
+        if reason:  # comprobación final, inmediatamente antes de enviar
+            m["expired"] = reason
+            _log(state, now, "invalidated", id=m["id"], reason=reason)
             continue
         m["attempts"] += 1
         try:
@@ -234,14 +262,16 @@ def deliver(state, transport, now):
             m["errors"].append({"at": iso(now), "error": f"{type(exc).__name__}: {str(exc)[:80]}"})
             _log(state, now, "delivery_failed", id=m["id"], attempt=m["attempts"])
             continue
-        m["delivered"] = iso(now)
+        m["pending_send"] = False
+        m["accepted"].append(iso(now))
+        m["delivered"] = m["delivered"] or iso(now)
         _log(state, now, "delivered_to_provider", id=m["id"], attempt=m["attempts"])
 
 
 def ack(state, msg_id, now):
     """Confirmación del dispositivo (distinta de la aceptación del proveedor)."""
     for m in state["outbox"]:
-        if m["id"] == msg_id and not m["acked"] and (m["delivered"] or m["resends"]):
+        if m["id"] == msg_id and not m["acked"] and m["accepted"]:
             m["acked"] = iso(now)
             _log(state, now, "acked", id=msg_id)
             return True

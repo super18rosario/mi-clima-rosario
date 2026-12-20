@@ -126,12 +126,18 @@ El servicio es independiente del panel, de Pages y del pronóstico. La política
 - Si el proceso cae entre la aceptación del proveedor y el guardado del estado, el mensaje puede repetirse con el mismo id. Es una limitación documentada.
 - El estado se guarda de forma atómica (archivo temporal + rename).
 - Reintentos con backoff de 30 s, 60 s, 120 s, 300 s y 600 s.
-- **Aceptado sin ack:** se reenvía a los 5 min, hasta 2 veces.
+- **Aceptado sin ack:** se reenvía a los 5 min, hasta 2 veces. El historial de aceptaciones (`accepted`) se guarda aparte del estado de reintento (`pending_send`).
+- **Vigencia revalidada antes de cada envío o reenvío**, contra el estado actual:
+  - más de 30 min desde su creación: vencido, aunque ya se hubiera aceptado;
+  - aviso de nivel con el episodio cerrado, o con un nivel mayor ya emitido: obsoleto;
+  - aviso de degradación tras recuperar la cobertura: obsoleto;
+  - cierre con un episodio nuevo activo: obsoleto.
+- Los avisos reemplazados se invalidan aunque ya hubieran sido aceptados sin ack.
 - **No entregado en 30 min:** expira; nunca llega tarde como si fuera actual. Si el peligro sigue, en el mismo ciclo se emite un aviso **nuevo** con la hora y la distancia actuales.
 - **Un nivel mayor** deja obsoletos los avisos menores aún no entregados.
 - **Un episodio nuevo** deja obsoleto un aviso de cierre viejo que no se entregó.
 - **Un cierre** deja obsoletos los avisos de nivel pendientes.
-- **Limitación:** el recordatorio por falta de ack repite el texto original, con la distancia de ese momento.
+- **Limitación:** el recordatorio por falta de ack (a los 5 y 10 min) repite el texto original, con la distancia de ese momento. A los 30 min ese aviso vence; si el peligro sigue, sale uno nuevo con la hora y la distancia actuales. Sin ack, eso da un aviso fresco cada ~30 min mientras dure el peligro (ver `simulacion_60s_sin_ack.json`).
 - Cada intento queda registrado.
 - La **aceptación del proveedor** se registra aparte de la **confirmación (ack)** del dispositivo.
 - El único transporte incluido escribe en un archivo local.
@@ -146,7 +152,7 @@ Cada escena se usa recién desde su `LastModified` real, con la política del PR
 | 5 min | 17:20 | 19:05 | 20:05 |
 | **Sitio actual** | 18:41 (solo si se recargaba la página) | — | — |
 
-La simulación supone que el dispositivo confirma al recibir. Sin confirmación (`simulacion_60s_sin_ack.json`) cada aviso se reenvía 2 veces, a los 5 y a los 10 min.
+La simulación supone que el dispositivo confirma al recibir. Sin confirmación (`simulacion_60s_sin_ack.json`), cada aviso se reenvía a los 5 y a los 10 min; a los ~31 min sale uno nuevo si el peligro persiste.
 
 Los resultados están en `incidente-2026-12-19/simulacion_60s.json` y `simulacion_300s.json`.
 
@@ -176,7 +182,7 @@ Los resultados están en `incidente-2026-12-19/simulacion_60s.json` y `simulacio
 
 ## 6. Pruebas sandbox (`tests/test_glm_alert_service.py`)
 
-**32 pruebas, sin red ni secretos:**
+**37 pruebas, sin red ni secretos:**
 - deduplicación y huecos;
 - demora del proveedor fuera de tolerancia;
 - reintento de escenas;
@@ -193,7 +199,9 @@ Los resultados están en `incidente-2026-12-19/simulacion_60s.json` y `simulacio
 
 **Segunda auditoría de ChatGPT (6 regresiones):** continuidad real para cerrar; hueco entre evaluaciones; hueco en los datos guardados; reemisión tras vencimiento si el peligro sigue; ninguna reemisión si terminó; cierre viejo reemplazado por un episodio nuevo. Con `68bf53d` fallan 4 de 6; las otras 2 son salvaguardas.
 
-**Suite completa del repo:** 233 pruebas OK, con 1 omitida en esta rama sin el PR #11. Junto con los archivos del PR #11 (`238feff`): 252 OK.
+**Tercera auditoría de ChatGPT (5 regresiones):** una prealerta vieja aceptada nunca se reenvía tras la inmediata; ningún reenvío pasado su vencimiento tras 40 min con el proceso detenido; aviso nuevo si el peligro persiste; ningún aviso de degradación tras la recuperación; historial de aceptación separado. Con `c63492d` fallan las 5.
+
+**Suite completa del repo:** 238 pruebas OK, con 1 omitida en esta rama sin el PR #11. Junto con los archivos del PR #11 (`238feff`): 257 OK.
 
 ## 7. Reproducir
 

@@ -378,6 +378,62 @@ class RegressionChatGPTAudit2(unittest.TestCase):
         self.assertTrue(any("prealert" in x for x in tx.sent))
 
 
+
+class RegressionChatGPTAudit3(unittest.TestCase):
+    """Tercera auditoría de ChatGPT sobre c63492d (Issue #4)."""
+
+    def test_old_accepted_prealert_never_resent_after_immediate(self):
+        st, tx = svc.new_state(), Recorder()
+        t = T0 + dt.timedelta(minutes=10)
+        run(st, ScriptedPolicy("prealert", 40), tx, t, autoack=False)
+        run(st, ScriptedPolicy("immediate", 5), tx, t + dt.timedelta(minutes=1), autoack=False)
+        for m in range(2, 20):
+            run(st, ScriptedPolicy("immediate", 5), tx, t + dt.timedelta(minutes=m), autoack=False)
+        first_immediate = next(i for i, x in enumerate(tx.sent) if "immediate" in x)
+        self.assertFalse(any("prealert" in x for x in tx.sent[first_immediate:]))
+        self.assertEqual(st["outbox"][0]["expired"], "superseded")
+
+    def test_accepted_unacked_message_not_resent_after_ttl_when_process_was_down(self):
+        st, tx = svc.new_state(), Recorder()
+        t = T0 + dt.timedelta(minutes=10)
+        run(st, ScriptedPolicy("alert", 20), tx, t, autoack=False)
+        svc.deliver(st, tx, t + dt.timedelta(minutes=40))  # el proceso no corrió en 40 min
+        self.assertEqual(tx.sent, [st["outbox"][0]["id"]])
+        self.assertEqual(st["outbox"][0]["expired"], "too_old")
+
+    def test_after_downtime_persisting_danger_gets_fresh_message(self):
+        st, tx = svc.new_state(), Recorder()
+        t = T0 + dt.timedelta(minutes=10)
+        run(st, ScriptedPolicy("alert", 20), tx, t, autoack=False)
+        later = t + dt.timedelta(minutes=40)
+        run(st, ScriptedPolicy("alert", 12), tx, later, autoack=False)
+        self.assertEqual(len(tx.sent), 2)
+        self.assertTrue(tx.sent[1].startswith(svc.iso(later)))
+        self.assertIn("12 km", st["outbox"][-1]["text"])
+
+    def test_pending_degraded_notice_dropped_after_recovery(self):
+        st, tx = svc.new_state(), Recorder(fail_times=10**6)
+        for m in range(10, 21):
+            run(st, ScriptedPolicy("unknown"), tx, T0 + dt.timedelta(minutes=m))
+        deg = next(m for m in st["outbox"] if m["kind"] == "degraded")
+        run(st, ScriptedPolicy(), tx, T0 + dt.timedelta(minutes=21))  # cobertura recuperada
+        tx.fail_times = 0
+        svc.deliver(st, tx, T0 + dt.timedelta(minutes=30))
+        self.assertEqual(tx.sent, [])
+        self.assertEqual(deg["expired"], "recovered")
+
+    def test_acceptance_history_kept_separate_from_retry_state(self):
+        st, tx = svc.new_state(), Recorder()
+        t = T0 + dt.timedelta(minutes=10)
+        run(st, ScriptedPolicy("immediate", 4), tx, t, autoack=False)
+        for m in range(1, 12):
+            svc.deliver(st, tx, t + dt.timedelta(minutes=m))
+        m = st["outbox"][0]
+        self.assertEqual(len(m["accepted"]), 1 + svc.MAX_RESENDS)
+        self.assertEqual(m["delivered"], m["accepted"][0])
+        self.assertFalse(m["pending_send"])
+
+
 POLICY = ROOT / "scripts" / "lightning_alert_policy.py"
 
 
