@@ -137,7 +137,8 @@ El servicio es independiente del panel, de Pages y del pronóstico. La política
 - Los avisos reemplazados se invalidan aunque ya hubieran sido aceptados sin ack.
 - **No entregado en 30 min:** expira; nunca llega tarde como si fuera actual. Si el peligro sigue, en el mismo ciclo se emite un aviso **nuevo** con la hora y la distancia actuales.
 - **Un nivel mayor** deja obsoletos los avisos menores aún no entregados.
-- **Reescalado dentro del episodio:** si el nivel queda 15 min por debajo del último aviso, el umbral baja; si vuelve a subir, se avisa otra vez. Es lo que pasó el 20-dic: la tormenta se alejó a 17–33 km y volvió a 0,2 km.
+- **Riesgo actual separado del rango avisado:** cada ciclo guarda nivel, distancia y hora de la evidencia. Los reenvíos y los primeros envíos demorados se revalidan contra ese riesgo.
+- **Reescalado dentro del episodio:** si el nivel queda 15 min por debajo del último aviso, el umbral baja; si vuelve a subir, se avisa otra vez. Es lo que pasó el 20-dic: la tormenta se alejó a 17–33 km y volvió a 0,2 km. El descenso exige 15 min **continuos**, sin `unknown`, degradación ni huecos. Por eso, en la simulación cada 60 s del 20-dic, un minuto incompleto a las 06:11 evita el reaviso de alerta de las 06:24; con 300 s sí ocurre. Es un compromiso a favor de la evidencia continua.
 - **Un episodio nuevo** deja obsoleto un aviso de cierre viejo que no se entregó.
 - **Un cierre** deja obsoletos los avisos de nivel pendientes.
 - **Limitación:** el recordatorio por falta de ack (a los 5 y 10 min) repite el texto original, con la distancia de ese momento. A los 30 min ese aviso vence; si el peligro sigue, sale uno nuevo con la hora y la distancia actuales. Sin ack, eso da un aviso fresco cada ~30 min mientras dure el peligro (ver `simulacion_60s_sin_ack.json`).
@@ -185,7 +186,7 @@ Los resultados están en `incidente-2026-12-19/simulacion_60s.json` y `simulacio
 
 ## 6. Pruebas sandbox (`tests/test_glm_alert_service.py`)
 
-**40 pruebas, sin red ni secretos:**
+**51 pruebas, sin red ni secretos:**
 - deduplicación y huecos;
 - demora del proveedor fuera de tolerancia;
 - reintento de escenas;
@@ -206,7 +207,16 @@ Los resultados están en `incidente-2026-12-19/simulacion_60s.json` y `simulacio
 
 **Segundo incidente (3 pruebas):** tras 15 min por debajo del último nivel avisado, un nuevo ascenso vuelve a avisar; una baja breve no. Con `67fe200` fallan 2 de 3; la tercera es una salvaguarda.
 
-**Suite completa del repo:** 241 pruebas OK, con 1 omitida en esta rama sin el PR #11. Junto con los archivos del PR #11 (`238feff`): 260 OK.
+**Cuarta auditoría de ChatGPT (11 regresiones; con `6f97d04` fallan las 11):**
+- El descenso se interrumpe ante `unknown`, una cobertura degradada o un hueco entre evaluaciones.
+- Un reenvío exige riesgo actual: evidencia de hace ≤2 min, con un nivel ≥ al del aviso.
+- El recordatorio se reformula con la distancia y la hora actuales, con el mismo id.
+- Un aviso mayor pendiente se descarta si el riesgo actual es menor. Si no hay datos, se envía igual, con la hora de detección en el texto.
+- La recepción automática en el dispositivo no es un ack.
+- Una invocación repetida en el mismo minuto no envía nada.
+- Ante un compare-and-swap fallido, se aborta antes de enviar.
+
+**Suite completa del repo:** 252 pruebas OK, con 1 omitida en esta rama sin el PR #11. Junto con los archivos del PR #11 (`238feff`): 271 OK.
 
 ## 7. Reproducir
 

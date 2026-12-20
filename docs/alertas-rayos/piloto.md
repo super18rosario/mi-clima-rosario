@@ -15,7 +15,7 @@ Horas en Uruguay (UY).
 | **Primer rayo ≤10 km** | 20:00:28 | 04:22:18 (5,5 km) |
 | **Mínimo** | 1,6 km | **0,2 km** (06:50 y 07:00) |
 | **Qué mostró el sitio** | ≤50 km recién a las 18:41; nunca 25 ni 10 km | Publicó a las 04:05 (0 a ≤50 km) y a las 05:30 (27,5 km). Los rayos a 2,6 km de 04:20–04:50 **nunca aparecieron**. |
-| **Prototipo, cada 1 min (simulado)** | 17:17 prealerta · 19:03 alerta · 20:01 inmediata | **04:19 alerta · 04:23 inmediata** · 05:53 y 06:24 alerta · 06:45 inmediata |
+| **Prototipo, cada 1 min (simulado)** | 17:17 prealerta · 19:03 alerta · 20:01 inmediata | **04:19 alerta · 04:23 inmediata** · 05:53 alerta · 06:45 inmediata |
 
 **Lección del 20-dic:**
 - Una tormenta puede **nacer** sobre Rosario. La prealerta a 50 km no siempre da margen.
@@ -36,10 +36,18 @@ NOAA S3 (GLM, cada 20 s) ──► ejecutor cada 1 min ──► política #11 �
 |---|---|---|
 | **Dónde** | us-east-1, la misma región del bucket `noaa-goes19`: descarga rápida y sin costo de transferencia entre servicios de la región | En Rosario o en otra casa |
 | **Cadencia** | `rate(1 minute)` | `cron` cada minuto |
-| **Estado** | Un objeto JSON en S3 (`save_state` atómico) | Archivo local (`save_state`) |
-| **Costo estimado** | Unas 43 200 ejecuciones al mes, de ~5–10 s con 512 MB, son ~110–220 mil GB-s. Cabe en las cuotas gratuitas publicadas de Lambda (1 M de solicitudes y 400 mil GB-s al mes) y de EventBridge Scheduler. Sin cuota gratuita, del orden de 1–4 USD/mes. **[Sergio] verificar en la página oficial de precios de AWS antes de decidir**: las condiciones de la cuota gratuita cambian. | 0 USD si el equipo ya existe; luz e internet propios |
+| **Estado** | DynamoDB con condición de versión, o S3 con escritura condicional (If-Match con ETag). Un rename local **no** sirve en S3. | Archivo local + bloqueo (`flock`) |
+| **Costo estimado** | Unas 43 200 ejecuciones al mes, de ~5–10 s con 512 MB, son ~108–216 mil GB-s. Páginas oficiales: https://aws.amazon.com/lambda/pricing/ y https://aws.amazon.com/eventbridge/pricing/. Cabe en las cuotas gratuitas publicadas de Lambda (1 M de solicitudes y 400 mil GB-s al mes) y de EventBridge Scheduler. Sin cuota gratuita, del orden de 1–4 USD/mes. **[Sergio] verificar en la página oficial de precios de AWS antes de decidir**: las condiciones de la cuota gratuita cambian. | 0 USD si el equipo ya existe; luz e internet propios |
 | **Riesgo principal** | Hace falta una cuenta con tarjeta, lo que equivale a contratar un servicio nuevo: **[Sergio]** | Falla justo cuando una tormenta corta la luz o internet. Necesita UPS. |
 | **Dependencias** | `netCDF4` o `h5py` empaquetados en una capa de Lambda | Python 3 + `netCDF4` |
+
+**Invocaciones repetidas:** el planificador entrega al menos una vez, así que `run_cycle` es idempotente:
+- id de ciclo por minuto y un registro de ciclos hechos: la repetición se omite;
+- compare-and-swap antes de enviar: ante un conflicto se aborta sin enviar;
+- el id del mensaje es estable y sirve como clave de idempotencia del proveedor;
+- si hay un conflicto después de enviar, puede haber un duplicado con el mismo id. Es una limitación conocida.
+
+Todo esto está probado con `MemoryStore`. El adaptador real (DynamoDB o S3) queda pendiente.
 
 El cron de GitHub Actions se **descarta** como canal crítico: el 18 y 19-dic disparó 10 de 48 veces, sin SLA.
 
@@ -56,7 +64,7 @@ El cron de GitHub Actions se **descarta** como canal crítico: el 18 y 19-dic di
 | **Qué instala Sergio** | La app ntfy (Android o iPhone) | Nada; en iPhone hay que agregar el sitio a la pantalla de inicio (iOS 16.4+) | La app Telegram |
 | **Secreto** | Nombre de tema largo e imposible de adivinar, o un token de acceso | Par de claves VAPID (la privada, en el ejecutor) | Token del bot |
 | **Cambios en el sitio** | Ninguno | **Sí**: `service-worker.js` (manejador de push) e `index.html` (suscripción). Cambia producción: **[Sergio]** | Ninguno |
-| **Ack** | Botón de acción que llama a una URL del ejecutor | Clic en la notificación → URL del ejecutor | Botón del bot (requiere webhook o consulta periódica) |
+| **Ack** | Botón de acción «Recibido», que llama a una URL del ejecutor: es un ack **manual**. La entrega automática a la app solo cuenta como recepción (`receipt`) y no detiene los recordatorios. | Clic en la notificación → URL del ejecutor | Botón del bot (requiere webhook o consulta periódica) |
 | **Prioridad / sonido** | Prioridad máxima configurable | Depende del sistema | Normal |
 
 Recomendación: **ntfy en el piloto**, sin tocar el sitio. Web Push puede venir en una segunda fase.
@@ -85,7 +93,15 @@ Recomendación: **ntfy en el piloto**, sin tocar el sitio. Web Push puede venir 
 
 ### 6. Lo que ya está listo y probado (sandbox)
 
-- `scripts/glm_alert_service.py`, con 40 pruebas: ingesta, cobertura, episodios, reescalado tras alejamiento, degradación, entrega, reintentos, vencimiento, ack y estado atómico.
+- `scripts/glm_alert_service.py`, con 51 pruebas:
+  - ingesta y cobertura;
+  - episodios y reescalado tras alejamiento;
+  - riesgo actual separado del rango avisado;
+  - degradación;
+  - entrega, reintentos y vencimiento;
+  - recordatorios reformulados;
+  - recepción ≠ ack;
+  - ciclo idempotente con compare-and-swap.
 - La política del PR #11 (`238feff`), formato v2.
 - **Reproducciones con datos NOAA reales:** las dos tormentas reconstruidas coinciden exactamente con lo que publicó producción.
 - **Falta para el piloto:**

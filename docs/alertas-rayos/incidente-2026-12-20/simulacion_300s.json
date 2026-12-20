@@ -5,27 +5,27 @@
     {
       "id": "2026-12-20T07:20:00Z-level-alert",
       "at": "2026-12-20T07:20:00Z",
-      "text": "ALERTA: rayos a 11 km de Rosario. Buscá refugio."
+      "text": "ALERTA: rayos a 11 km de Rosario (04:20). Buscá refugio."
     },
     {
       "id": "2026-12-20T07:25:00Z-level-immediate",
       "at": "2026-12-20T07:25:00Z",
-      "text": "ALERTA INMEDIATA: rayos a 6 km de Rosario. Refugiate ya."
+      "text": "ALERTA INMEDIATA: rayos a 6 km de Rosario (04:25). Refugiate ya."
     },
     {
       "id": "2026-12-20T08:55:00Z-level-alert",
       "at": "2026-12-20T08:55:00Z",
-      "text": "ALERTA: rayos a 20 km de Rosario. Buscá refugio."
+      "text": "ALERTA: rayos a 20 km de Rosario (05:55). Buscá refugio."
     },
     {
       "id": "2026-12-20T09:25:00Z-level-alert",
       "at": "2026-12-20T09:25:00Z",
-      "text": "ALERTA: rayos a 24 km de Rosario. Buscá refugio."
+      "text": "ALERTA: rayos a 24 km de Rosario (06:25). Buscá refugio."
     },
     {
       "id": "2026-12-20T09:45:00Z-level-immediate",
       "at": "2026-12-20T09:45:00Z",
-      "text": "ALERTA INMEDIATA: rayos a 8 km de Rosario. Refugiate ya."
+      "text": "ALERTA INMEDIATA: rayos a 8 km de Rosario (06:45). Refugiate ya."
     }
   ],
   "levels_seen": [

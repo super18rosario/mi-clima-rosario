@@ -5,107 +5,87 @@
     {
       "id": "2026-12-19T20:17:00Z-level-prealert",
       "at": "2026-12-19T20:17:00Z",
-      "text": "Prealerta: rayos detectados por satélite a 49 km de Rosario."
+      "text": "Prealerta: rayos detectados por satélite a 49 km de Rosario (17:17)."
     },
     {
       "id": "2026-12-19T20:17:00Z-level-prealert",
       "at": "2026-12-19T20:22:00Z",
-      "text": "Prealerta: rayos detectados por satélite a 49 km de Rosario."
+      "text": "Recordatorio: Prealerta: rayos detectados por satélite a 30 km de Rosario (17:22)."
     },
     {
       "id": "2026-12-19T20:17:00Z-level-prealert",
       "at": "2026-12-19T20:27:00Z",
-      "text": "Prealerta: rayos detectados por satélite a 49 km de Rosario."
+      "text": "Recordatorio: Prealerta: rayos detectados por satélite a 30 km de Rosario (17:27)."
     },
     {
       "id": "2026-12-19T20:48:00Z-level-prealert",
       "at": "2026-12-19T20:48:00Z",
-      "text": "Prealerta: rayos detectados por satélite a 28 km de Rosario."
+      "text": "Prealerta: rayos detectados por satélite a 28 km de Rosario (17:48)."
     },
     {
       "id": "2026-12-19T20:48:00Z-level-prealert",
       "at": "2026-12-19T20:53:00Z",
-      "text": "Prealerta: rayos detectados por satélite a 28 km de Rosario."
+      "text": "Recordatorio: Prealerta: rayos detectados por satélite a 30 km de Rosario (17:53)."
     },
     {
       "id": "2026-12-19T20:48:00Z-level-prealert",
       "at": "2026-12-19T20:58:00Z",
-      "text": "Prealerta: rayos detectados por satélite a 28 km de Rosario."
+      "text": "Recordatorio: Prealerta: rayos detectados por satélite a 30 km de Rosario (17:58)."
     },
     {
       "id": "2026-12-19T21:19:00Z-level-prealert",
       "at": "2026-12-19T21:19:00Z",
-      "text": "Prealerta: rayos detectados por satélite a 32 km de Rosario."
+      "text": "Prealerta: rayos detectados por satélite a 32 km de Rosario (18:19)."
     },
     {
       "id": "2026-12-19T21:19:00Z-level-prealert",
       "at": "2026-12-19T21:24:00Z",
-      "text": "Prealerta: rayos detectados por satélite a 32 km de Rosario."
+      "text": "Recordatorio: Prealerta: rayos detectados por satélite a 32 km de Rosario (18:24)."
     },
     {
       "id": "2026-12-19T21:19:00Z-level-prealert",
       "at": "2026-12-19T21:29:00Z",
-      "text": "Prealerta: rayos detectados por satélite a 32 km de Rosario."
+      "text": "Recordatorio: Prealerta: rayos detectados por satélite a 42 km de Rosario (18:29)."
     },
     {
       "id": "2026-12-19T21:50:00Z-level-prealert",
       "at": "2026-12-19T21:50:00Z",
-      "text": "Prealerta: rayos detectados por satélite a 34 km de Rosario."
+      "text": "Prealerta: rayos detectados por satélite a 34 km de Rosario (18:50)."
     },
     {
       "id": "2026-12-19T21:50:00Z-level-prealert",
       "at": "2026-12-19T21:55:00Z",
-      "text": "Prealerta: rayos detectados por satélite a 34 km de Rosario."
+      "text": "Recordatorio: Prealerta: rayos detectados por satélite a 30 km de Rosario (18:55)."
     },
     {
       "id": "2026-12-19T21:50:00Z-level-prealert",
       "at": "2026-12-19T22:00:00Z",
-      "text": "Prealerta: rayos detectados por satélite a 34 km de Rosario."
+      "text": "Recordatorio: Prealerta: rayos detectados por satélite a 27 km de Rosario (19:00)."
     },
     {
       "id": "2026-12-19T22:03:00Z-level-alert",
       "at": "2026-12-19T22:03:00Z",
-      "text": "ALERTA: rayos a 24 km de Rosario. Buscá refugio."
+      "text": "ALERTA: rayos a 24 km de Rosario (19:03). Buscá refugio."
     },
     {
       "id": "2026-12-19T22:03:00Z-level-alert",
       "at": "2026-12-19T22:08:00Z",
-      "text": "ALERTA: rayos a 24 km de Rosario. Buscá refugio."
-    },
-    {
-      "id": "2026-12-19T22:03:00Z-level-alert",
-      "at": "2026-12-19T22:13:00Z",
-      "text": "ALERTA: rayos a 24 km de Rosario. Buscá refugio."
-    },
-    {
-      "id": "2026-12-19T22:34:00Z-level-alert",
-      "at": "2026-12-19T22:34:00Z",
-      "text": "ALERTA: rayos a 14 km de Rosario. Buscá refugio."
-    },
-    {
-      "id": "2026-12-19T22:34:00Z-level-alert",
-      "at": "2026-12-19T22:39:00Z",
-      "text": "ALERTA: rayos a 14 km de Rosario. Buscá refugio."
-    },
-    {
-      "id": "2026-12-19T22:34:00Z-level-alert",
-      "at": "2026-12-19T22:44:00Z",
-      "text": "ALERTA: rayos a 14 km de Rosario. Buscá refugio."
+      "text": "Recordatorio: ALERTA: rayos a 23 km de Rosario (19:08). Buscá refugio."
     },
     {
       "id": "2026-12-19T23:01:00Z-level-immediate",
       "at": "2026-12-19T23:01:00Z",
-      "text": "ALERTA INMEDIATA: rayos a 10 km de Rosario. Refugiate ya."
+      "text": "ALERTA INMEDIATA: rayos a 10 km de Rosario (20:01). Refugiate ya."
     },
     {
       "id": "2026-12-19T23:01:00Z-level-immediate",
       "at": "2026-12-19T23:06:00Z",
-      "text": "ALERTA INMEDIATA: rayos a 10 km de Rosario. Refugiate ya."
+      "text": "Recordatorio: ALERTA INMEDIATA: rayos a 8 km de Rosario (20:06). Refugiate ya."
     },
     {
       "id": "2026-12-19T23:01:00Z-level-immediate",
       "at": "2026-12-19T23:11:00Z",
-      "text": "ALERTA INMEDIATA: rayos a 10 km de Rosario. Refugiate ya."
+      "text": "Recordatorio: ALERTA INMEDIATA: rayos a 7 km de Rosario (20:11). Refugiate ya."
     }
   ],
   "levels_seen": [
@@ -116,12 +96,6 @@
     "unknown"
   ],
   "log_tail": [
-    {
-      "at": "2026-12-19T23:01:00Z",
-      "event": "delivered_to_provider",
-      "id": "2026-12-19T23:01:00Z-level-immediate",
-      "attempt": 1
-    },
     {
       "at": "2026-12-19T23:06:00Z",
       "event": "resend_no_ack",
@@ -145,6 +119,12 @@
       "event": "delivered_to_provider",
       "id": "2026-12-19T23:01:00Z-level-immediate",
       "attempt": 3
+    },
+    {
+      "at": "2026-12-19T23:14:00Z",
+      "event": "invalidated",
+      "id": "2026-12-19T23:01:00Z-level-immediate",
+      "reason": "no_current_risk"
     }
   ]
 }

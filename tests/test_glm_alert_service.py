@@ -253,9 +253,8 @@ class RegressionChatGPTAudit(unittest.TestCase):
     def test_accepted_without_ack_is_resent_with_same_id_then_stops(self):
         st, tx = svc.new_state(), Recorder()
         now = T0 + dt.timedelta(minutes=10)
-        run(st, ScriptedPolicy("immediate", 4), tx, now, autoack=False)
-        for s in range(1, 25):
-            svc.deliver(st, tx, now + dt.timedelta(minutes=s))
+        for s in range(0, 25):  # el riesgo persiste: cada ciclo lo vuelve a evaluar
+            run(st, ScriptedPolicy("immediate", 4), tx, now + dt.timedelta(minutes=s), autoack=False)
         m = st["outbox"][0]
         self.assertEqual(tx.sent, [m["id"]] * (1 + svc.MAX_RESENDS))
         self.assertTrue(svc.ack(st, m["id"], now + dt.timedelta(minutes=26)))
@@ -425,9 +424,8 @@ class RegressionChatGPTAudit3(unittest.TestCase):
     def test_acceptance_history_kept_separate_from_retry_state(self):
         st, tx = svc.new_state(), Recorder()
         t = T0 + dt.timedelta(minutes=10)
-        run(st, ScriptedPolicy("immediate", 4), tx, t, autoack=False)
-        for m in range(1, 12):
-            svc.deliver(st, tx, t + dt.timedelta(minutes=m))
+        for m in range(0, 12):
+            run(st, ScriptedPolicy("immediate", 4), tx, t + dt.timedelta(minutes=m), autoack=False)
         m = st["outbox"][0]
         self.assertEqual(len(m["accepted"]), 1 + svc.MAX_RESENDS)
         self.assertEqual(m["delivered"], m["accepted"][0])
@@ -461,6 +459,113 @@ class SecondIncidentRegression(unittest.TestCase):
         plan += [(m, ("prealert", 30)) for m in range(20, 40)]
         plan += [(m, ("alert", 18)) for m in range(40, 45)]
         self.assertEqual(self.levels_sent(plan), ["immediate", "alert"])
+
+
+
+class RegressionChatGPTAudit4(unittest.TestCase):
+    """Cuarta auditoría de ChatGPT sobre 6f97d04 (Issue #4)."""
+
+    def test_unknown_interrupts_descent(self):
+        # Reproducción: inmediata t0, alerta t+1, unknown t+2..t+19, alerta t+20.
+        st, tx = svc.new_state(), Recorder()
+        run(st, ScriptedPolicy("immediate", 4), tx, T0 + dt.timedelta(minutes=10))
+        run(st, ScriptedPolicy("alert", 20), tx, T0 + dt.timedelta(minutes=11))
+        for m in range(12, 30):
+            run(st, ScriptedPolicy("unknown"), tx, T0 + dt.timedelta(minutes=m))
+        run(st, ScriptedPolicy("alert", 20), tx, T0 + dt.timedelta(minutes=30))
+        self.assertEqual(st["episode"]["notified_rank"], 3)
+        self.assertFalse(any(e["event"] == "deescalated" for e in st["log"]))
+
+    def test_degraded_coverage_interrupts_descent(self):
+        st, tx = svc.new_state(), Recorder()
+        run(st, ScriptedPolicy("immediate", 4), tx, T0 + dt.timedelta(minutes=10))
+        for m in range(11, 30):
+            run(st, ScriptedPolicy("prealert", 40, degraded=(m % 5 == 0)), tx, T0 + dt.timedelta(minutes=m))
+        self.assertFalse(any(e["event"] == "deescalated" for e in st["log"]))
+
+    def test_evaluation_gap_interrupts_descent(self):
+        st, tx = svc.new_state(), Recorder()
+        run(st, ScriptedPolicy("immediate", 4), tx, T0 + dt.timedelta(minutes=10))
+        for m in list(range(11, 15)) + list(range(25, 36)):
+            run(st, ScriptedPolicy("prealert", 40), tx, T0 + dt.timedelta(minutes=m))
+        self.assertFalse(any(e["event"] == "deescalated" for e in st["log"]))
+
+    def test_resend_requires_current_risk(self):
+        # Reproducción: inmediata sin ack t0, calma t+6 con el episodio abierto.
+        st, tx = svc.new_state(), Recorder()
+        t = T0 + dt.timedelta(minutes=10)
+        run(st, ScriptedPolicy("immediate", 4), tx, t, autoack=False)
+        run(st, ScriptedPolicy(), tx, t + dt.timedelta(minutes=6), autoack=False)
+        self.assertEqual(len(tx.sent), 1)
+        self.assertEqual(st["outbox"][0]["expired"], "no_current_risk")
+
+    def test_resend_without_recent_evidence_is_dropped(self):
+        st, tx = svc.new_state(), Recorder()
+        t = T0 + dt.timedelta(minutes=10)
+        run(st, ScriptedPolicy("immediate", 4), tx, t, autoack=False)
+        svc.deliver(st, tx, t + dt.timedelta(minutes=6))  # sin evaluar: evidencia de hace 6 min
+        self.assertEqual(len(tx.sent), 1)
+
+    def test_resend_is_reformulated_with_current_distance(self):
+        st, tx = svc.new_state(), Recorder()
+        t = T0 + dt.timedelta(minutes=10)
+        run(st, ScriptedPolicy("immediate", 4), tx, t, autoack=False)
+        for m in range(1, 6):
+            run(st, ScriptedPolicy("immediate", 1.2), tx, t + dt.timedelta(minutes=m), autoack=False)
+        m = st["outbox"][0]
+        self.assertEqual(len(tx.sent), 2)
+        self.assertTrue(m["text"].startswith("Recordatorio:"))
+        self.assertIn("1 km", m["text"])
+        self.assertIn(svc._hhmm(t + dt.timedelta(minutes=5)), m["text"])
+
+    def test_pending_higher_alert_dropped_when_current_risk_lower(self):
+        st, tx = svc.new_state(), Recorder(fail_times=10**6)
+        run(st, ScriptedPolicy("immediate", 4), tx, T0 + dt.timedelta(minutes=10))
+        for m in range(11, 27):
+            run(st, ScriptedPolicy("prealert", 40), tx, T0 + dt.timedelta(minutes=m))
+        tx.fail_times = 0
+        run(st, ScriptedPolicy("prealert", 40), tx, T0 + dt.timedelta(minutes=27))
+        self.assertFalse(any("immediate" in x for x in tx.sent))
+        self.assertIn(st["outbox"][0]["expired"], ("risk_dropped", "superseded"))
+
+    def test_pending_alert_still_sent_without_data_and_carries_detection_time(self):
+        st, tx = svc.new_state(), Recorder(fail_times=2)
+        t = T0 + dt.timedelta(minutes=10)
+        run(st, ScriptedPolicy("immediate", 4), tx, t)
+        for m in range(1, 4):
+            run(st, ScriptedPolicy("unknown"), tx, t + dt.timedelta(minutes=m))
+        self.assertEqual(len(tx.sent), 1)
+        self.assertIn(svc._hhmm(t), st["outbox"][0]["text"])
+
+    def test_automatic_receipt_is_not_ack(self):
+        st, tx = svc.new_state(), Recorder()
+        t = T0 + dt.timedelta(minutes=10)
+        run(st, ScriptedPolicy("immediate", 4), tx, t, autoack=False)
+        mid = st["outbox"][0]["id"]
+        self.assertTrue(svc.receipt(st, mid, t + dt.timedelta(seconds=5)))
+        for m in range(1, 6):
+            run(st, ScriptedPolicy("immediate", 4), tx, t + dt.timedelta(minutes=m), autoack=False)
+        self.assertEqual(len(tx.sent), 2, "la recepción automática no detiene el recordatorio")
+        self.assertIsNone(st["outbox"][0]["acked"])
+
+    def test_repeated_invocation_same_minute_sends_once(self):
+        store, tx = svc.MemoryStore(), Recorder()
+        now = T0 + dt.timedelta(minutes=10)
+        args = (scenes_until(now), lambda k: [], ScriptedPolicy("alert", 12), tx, now)
+        self.assertEqual(svc.run_cycle(store, *args), "ok")
+        self.assertEqual(svc.run_cycle(store, *args), "duplicate")
+        self.assertEqual(len(tx.sent), 1)
+
+    def test_concurrent_invocation_aborts_before_sending(self):
+        store, tx = svc.MemoryStore(), Recorder()
+        now = T0 + dt.timedelta(minutes=10)
+        stale_state, stale_version = store.load()
+        svc.run_cycle(store, scenes_until(now), lambda k: [], ScriptedPolicy("alert", 12), tx, now)
+        # Segunda invocación que leyó antes: su primer guardado choca y no envía.
+        svc.evaluate_cycle(stale_state, scenes_until(now), lambda k: [], ScriptedPolicy("immediate", 3), now)
+        with self.assertRaises(svc.Conflict):
+            store.save(stale_state, stale_version)
+        self.assertEqual(len(tx.sent), 1)
 
 
 POLICY = ROOT / "scripts" / "lightning_alert_policy.py"

@@ -34,6 +34,7 @@ RETRY_SCENE_FOR = dt.timedelta(minutes=15)
 MAX_SCENE_ATTEMPTS = 3
 DEGRADED_AFTER = dt.timedelta(minutes=10)
 CLOSE_AFTER = dt.timedelta(minutes=20)
+RISK_FRESH = dt.timedelta(minutes=2)       # evidencia "actual" para reenviar un aviso
 DEESCALATE_AFTER = dt.timedelta(minutes=15)  # nivel más bajo sostenido: se puede volver a avisar
 KEEP_FLASHES = dt.timedelta(minutes=60)
 KEEP_SCENES = dt.timedelta(hours=3)
@@ -43,14 +44,21 @@ MAX_RESENDS = 2
 EXPIRE_AFTER = dt.timedelta(minutes=30)   # un aviso no entregado no se envía como actual
 RANK = {"no_detection_within_50km": 0, "prealert": 1, "alert": 2, "immediate": 3}
 TEXT = {
-    "prealert": "Prealerta: rayos detectados por satélite a {km} km de Rosario.",
-    "alert": "ALERTA: rayos a {km} km de Rosario. Buscá refugio.",
-    "immediate": "ALERTA INMEDIATA: rayos a {km} km de Rosario. Refugiate ya.",
+    "prealert": "Prealerta: rayos detectados por satélite a {km} km de Rosario ({hhmm}).",
+    "alert": "ALERTA: rayos a {km} km de Rosario ({hhmm}). Buscá refugio.",
+    "immediate": "ALERTA INMEDIATA: rayos a {km} km de Rosario ({hhmm}). Refugiate ya.",
     "degraded": "Servicio de rayos degradado desde {since}: cobertura satelital incompleta o "
                 "sin datos. Esto NO significa que no haya peligro.",
     "closed": "Sin detecciones a 50 km durante 20 min con cobertura completa. "
               "No es un cese oficial; consultá INUMET.",
 }
+
+
+UY = dt.timezone(dt.timedelta(hours=-3))  # Uruguay, sin horario de verano
+
+
+def _hhmm(when):
+    return when.astimezone(UY).strftime("%H:%M")
 
 
 def new_state():
@@ -142,11 +150,12 @@ def _enqueue(state, now, kind, level, km=None):
             _log(state, now, "superseded", id=m["id"], by=msg_id)
     state["outbox"].append({"id": msg_id, "kind": kind, "level": level,
                             "text": TEXT[level if kind == "level" else kind].format(
-                                km=None if km is None else f"{km:.0f}",
+                                km=None if km is None else f"{km:.0f}", hhmm=_hhmm(now),
                                 since=state["episode"]["degraded_since"]),
                             "created": iso(now), "attempts": 0, "next_try": iso(now),
                             "pending_send": True, "delivered": None, "accepted": [],
-                            "acked": None, "resends": 0, "expired": None, "errors": []})
+                            "received": None, "acked": None, "resends": 0, "expired": None,
+                            "errors": []})
     _log(state, now, "enqueued", id=msg_id)
 
 
@@ -156,14 +165,18 @@ def decide(state, result, now):
     last = ep.get("last_eval")
     ep["last_eval"] = iso(now)
     if last and now - parse_utc(last) > WINDOW:
-        # Evaluaciones perdidas (pulso, reinicio): la calma no se puede afirmar.
-        ep["quiet_since"] = None
+        # Evaluaciones perdidas (pulso, reinicio): ni calma ni descenso se pueden afirmar.
+        ep["quiet_since"], ep["lower_since"], ep["lower_max"] = None, None, None
         _log(state, now, "evaluation_gap", since=last)
     level = result.get("level")
     degraded = level == "unknown" or result.get("degraded", True) is not False
+    # Riesgo actual (separado del rango ya avisado): solo con evidencia de este ciclo.
+    ep["risk"] = {"rank": None if level == "unknown" else RANK[level],
+                  "km": result.get("closest_km"), "at": iso(now)}
     if degraded:
-        # Sin cobertura completa nunca corre el plazo de cierre (20 min continuos).
-        ep["quiet_since"] = None
+        # Sin cobertura completa nunca corren los plazos de cierre (20 min) ni de
+        # descenso (15 min): ambos exigen evidencia continua.
+        ep["quiet_since"], ep["lower_since"], ep["lower_max"] = None, None, None
         ep["degraded_since"] = ep["degraded_since"] or iso(now)
         if not ep["degraded_notified"] and now - parse_utc(ep["degraded_since"]) >= DEGRADED_AFTER:
             ep["degraded_notified"] = True
@@ -213,6 +226,17 @@ def _invalid_reason(state, m, now):
             return "episode_ended"
         if RANK[m["level"]] < ep["notified_rank"]:
             return "superseded"
+        risk = ep.get("risk") or {}
+        fresh = (risk.get("rank") is not None and risk.get("at")
+                 and now - parse_utc(risk["at"]) <= RISK_FRESH)
+        if m["accepted"]:
+            # Reenvío: solo si la evidencia ACTUAL sostiene ese nivel.
+            if not fresh or risk["rank"] < RANK[m["level"]]:
+                return "no_current_risk"
+        elif fresh and risk["rank"] < RANK[m["level"]]:
+            # Primer envío demorado: el riesgo actual ya es menor. Sin datos recientes
+            # se envía igual: el texto lleva la hora de la detección.
+            return "risk_dropped"
     if m["kind"] == "degraded" and not ep["degraded_notified"]:
         return "recovered"
     if m["kind"] == "closed" and ep["active"]:
@@ -267,6 +291,12 @@ def deliver(state, transport, now):
             m["expired"] = reason
             _log(state, now, "invalidated", id=m["id"], reason=reason)
             continue
+        if m["kind"] == "level" and m["accepted"]:
+            # Recordatorio reformulado con la evidencia actual, mismo id.
+            risk = state["episode"]["risk"]
+            km = risk.get("km")
+            m["text"] = "Recordatorio: " + TEXT[m["level"]].format(
+                km="?" if km is None else f"{km:.0f}", hhmm=_hhmm(parse_utc(risk["at"])), since=None)
         m["attempts"] += 1
         try:
             transport(m)
@@ -282,8 +312,20 @@ def deliver(state, transport, now):
         _log(state, now, "delivered_to_provider", id=m["id"], attempt=m["attempts"])
 
 
+def receipt(state, msg_id, now):
+    """Recepción automática en el dispositivo (p. ej. la app la recibió). No es un ack:
+    no prueba que una persona lo vio, así que no detiene los recordatorios."""
+    for m in state["outbox"]:
+        if m["id"] == msg_id and m["accepted"] and not m.get("received"):
+            m["received"] = iso(now)
+            _log(state, now, "received_on_device", id=msg_id)
+            return True
+    return False
+
+
 def ack(state, msg_id, now):
-    """Confirmación del dispositivo (distinta de la aceptación del proveedor)."""
+    """Confirmación MANUAL de la persona (botón «Recibido»), distinta de la aceptación del
+    proveedor y de la recepción automática en el dispositivo."""
     for m in state["outbox"]:
         if m["id"] == msg_id and not m["acked"] and m["accepted"]:
             m["acked"] = iso(now)
@@ -305,14 +347,64 @@ def load_state(path):
     return json.loads(path.read_text(encoding="utf-8")) if path.exists() else new_state()
 
 
-def step(state, items, fetch, policy, transport, now):
+def evaluate_cycle(state, items, fetch, policy, now):
+    """Fase 1 (sin envíos): ingesta, observación, política, vencimientos y decisión."""
     ingest(state, items, fetch, now)
     obs = observe(state, now)
     result = policy(obs, now) if obs["has_data"] else {"level": "unknown", "degraded": True}
     expire_old(state, now)
     decide(state, result, now)
+    return obs, result
+
+
+def step(state, items, fetch, policy, transport, now):
+    obs, result = evaluate_cycle(state, items, fetch, policy, now)
     deliver(state, transport, now)
     return obs, result
+
+
+class Conflict(Exception):
+    """Otra invocación guardó el estado antes (compare-and-swap fallido)."""
+
+
+class MemoryStore:
+    """Almacén con versión y compare-and-swap, para pruebas. En el piloto, el equivalente
+    es una escritura condicional (S3 If-Match con ETag, o DynamoDB con condición de
+    versión); un rename local NO alcanza para S3 ni para invocaciones concurrentes."""
+
+    def __init__(self, state=None):
+        self.state, self.version = json.dumps(state or new_state()), 0
+
+    def load(self):
+        return json.loads(self.state), self.version
+
+    def save(self, state, version):
+        if version != self.version:
+            raise Conflict(f"versión {version} != {self.version}")
+        self.state, self.version = json.dumps(state), self.version + 1
+        return self.version
+
+
+def run_cycle(store, items, fetch, policy, transport, now, cycle_id=None):
+    """Un ciclo idempotente ante invocaciones repetidas (el planificador entrega al menos
+    una vez). Orden: evaluar → guardar con CAS → enviar → guardar con CAS.
+    - Misma invocación repetida (mismo cycle_id): se omite sin enviar nada.
+    - Conflicto en el primer guardado: se aborta ANTES de enviar.
+    - Conflicto en el segundo: lo enviado puede repetirse con el mismo id (clave de
+      idempotencia del proveedor); se registra como limitación conocida.
+    """
+    cycle_id = cycle_id or iso(now.replace(second=0, microsecond=0))
+    state, version = store.load()
+    done = state.setdefault("cycles_done", [])
+    if cycle_id in done:
+        return "duplicate"
+    evaluate_cycle(state, items, fetch, policy, now)
+    done.append(cycle_id)
+    del done[:-240]
+    version = store.save(state, version)
+    deliver(state, transport, now)
+    store.save(state, version)
+    return "ok"
 
 
 class FileTransport:
