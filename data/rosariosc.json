@@ -4,14 +4,14 @@
   "station_name": "Rosario SC",
   "source": "Weather Underground PWS",
   "temperature_c": 20.9,
-  "observed_at_utc": "2026-12-20T05:19:41Z",
-  "collected_at_utc": "2026-12-20T05:20:18.810695Z",
+  "observed_at_utc": "2026-12-20T05:29:41Z",
+  "collected_at_utc": "2026-12-20T05:30:30.654000Z",
   "observation": true,
   "humidity_pct": 90.0,
   "dewpoint_c": 19.2,
-  "pressure_hpa": 1018.29,
+  "pressure_hpa": 1018.63,
   "precip_rate_mm_h": 0.0,
   "precip_total_mm": 0.0,
-  "wind_speed_kmh": 2.9,
-  "wind_gust_kmh": 3.5
+  "wind_speed_kmh": 2.6,
+  "wind_gust_kmh": 4.7
 }
