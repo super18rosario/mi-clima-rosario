@@ -7,14 +7,14 @@
     150
   ],
   "window_minutes": 10,
-  "generated_at_utc": "2026-12-20T02:50:55.340747Z",
-  "last_scene_utc": "2026-12-20T02:50:00Z",
+  "generated_at_utc": "2026-12-20T04:21:10.772673Z",
+  "last_scene_utc": "2026-12-20T04:20:40Z",
   "expected_scenes": 30,
   "available_scenes": 31,
   "readable_scenes": 31,
   "flashes_50km": 0,
-  "flashes_150km": 201,
-  "closest_flash_km": 76.7,
+  "flashes_150km": 293,
+  "closest_flash_km": 104.4,
   "status": "ok",
   "notice": "GLM detecta rayos entre nubes y hacia tierra. No es aviso de INUMET."
 }
