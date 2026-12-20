@@ -211,8 +211,8 @@
     ]
   },
   "history_from_utc": "2026-11-21T12:40:36Z",
-  "history_readings": 4111,
-  "history_to_utc": "2026-12-20T18:49:41Z",
+  "history_readings": 4114,
+  "history_to_utc": "2026-12-20T19:19:41Z",
   "issue_local_times": {
     "2026-11-23": {
       "aifs": "08:34",
@@ -382,14 +382,14 @@
       "hourly": {
         "bias_c": -0.65,
         "mae_c": 1.69,
-        "n": 590,
+        "n": 591,
         "rmse_c": 2.22
       },
       "hourly_bias_by_period_c": {
         "madrugada": 0.17,
         "mañana": -0.49,
         "noche": -0.39,
-        "tarde": -1.9
+        "tarde": -1.92
       },
       "tmax": {
         "bias_c": -2.45,
@@ -406,16 +406,16 @@
     },
     "ecmwf": {
       "hourly": {
-        "bias_c": -1.13,
-        "mae_c": 1.78,
-        "n": 566,
-        "rmse_c": 2.33
+        "bias_c": -1.14,
+        "mae_c": 1.79,
+        "n": 567,
+        "rmse_c": 2.34
       },
       "hourly_bias_by_period_c": {
         "madrugada": -0.06,
         "mañana": -1.34,
         "noche": -1.05,
-        "tarde": -2.11
+        "tarde": -2.13
       },
       "tmax": {
         "bias_c": -2.79,
@@ -432,16 +432,16 @@
     },
     "gfs": {
       "hourly": {
-        "bias_c": -1.04,
-        "mae_c": 1.78,
-        "n": 590,
+        "bias_c": -1.03,
+        "mae_c": 1.77,
+        "n": 591,
         "rmse_c": 2.23
       },
       "hourly_bias_by_period_c": {
         "madrugada": -0.9,
         "mañana": -1.25,
         "noche": -1.29,
-        "tarde": -0.71
+        "tarde": -0.7
       },
       "tmax": {
         "bias_c": -0.95,
@@ -458,16 +458,16 @@
     },
     "icon": {
       "hourly": {
-        "bias_c": -0.86,
-        "mae_c": 1.46,
-        "n": 590,
-        "rmse_c": 1.99
+        "bias_c": -0.87,
+        "mae_c": 1.47,
+        "n": 591,
+        "rmse_c": 2.0
       },
       "hourly_bias_by_period_c": {
         "madrugada": 0.09,
         "mañana": -1.32,
         "noche": -0.56,
-        "tarde": -1.67
+        "tarde": -1.7
       },
       "tmax": {
         "bias_c": -2.07,
