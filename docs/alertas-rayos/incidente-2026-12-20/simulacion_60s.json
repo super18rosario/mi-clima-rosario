@@ -1,0 +1,67 @@
+{
+  "cadence_s": 60,
+  "device_acks": true,
+  "messages": [
+    {
+      "id": "2026-12-20T07:19:00Z-level-alert",
+      "at": "2026-12-20T07:19:00Z",
+      "text": "ALERTA: rayos a 11 km de Rosario. Buscá refugio."
+    },
+    {
+      "id": "2026-12-20T07:23:00Z-level-immediate",
+      "at": "2026-12-20T07:23:00Z",
+      "text": "ALERTA INMEDIATA: rayos a 6 km de Rosario. Refugiate ya."
+    },
+    {
+      "id": "2026-12-20T08:53:00Z-level-alert",
+      "at": "2026-12-20T08:53:00Z",
+      "text": "ALERTA: rayos a 21 km de Rosario. Buscá refugio."
+    },
+    {
+      "id": "2026-12-20T09:24:00Z-level-alert",
+      "at": "2026-12-20T09:24:00Z",
+      "text": "ALERTA: rayos a 24 km de Rosario. Buscá refugio."
+    },
+    {
+      "id": "2026-12-20T09:45:00Z-level-immediate",
+      "at": "2026-12-20T09:45:00Z",
+      "text": "ALERTA INMEDIATA: rayos a 8 km de Rosario. Refugiate ya."
+    }
+  ],
+  "levels_seen": [
+    "alert",
+    "immediate",
+    "no_detection_within_50km",
+    "prealert",
+    "unknown"
+  ],
+  "log_tail": [
+    {
+      "at": "2026-12-20T09:24:00Z",
+      "event": "delivered_to_provider",
+      "id": "2026-12-20T09:24:00Z-level-alert",
+      "attempt": 1
+    },
+    {
+      "at": "2026-12-20T09:24:00Z",
+      "event": "acked",
+      "id": "2026-12-20T09:24:00Z-level-alert"
+    },
+    {
+      "at": "2026-12-20T09:45:00Z",
+      "event": "enqueued",
+      "id": "2026-12-20T09:45:00Z-level-immediate"
+    },
+    {
+      "at": "2026-12-20T09:45:00Z",
+      "event": "delivered_to_provider",
+      "id": "2026-12-20T09:45:00Z-level-immediate",
+      "attempt": 1
+    },
+    {
+      "at": "2026-12-20T09:45:00Z",
+      "event": "acked",
+      "id": "2026-12-20T09:45:00Z-level-immediate"
+    }
+  ]
+}

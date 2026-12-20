@@ -1,4 +1,6 @@
-# Alerta activa de rayos: incidente del 19-dic-2026 y propuesta (BORRADOR)
+# Alerta activa de rayos: incidentes del 19 y 20-dic-2026 y propuesta (BORRADOR)
+
+> **Segundo incidente, 20-dic:** reconstrucción en `incidente-2026-12-20/`; coincide con producción (9/119/27,5 y 68/80/0,2). La tormenta se formó encima de Rosario: el primer rayo, a las 04:17:48, ya estaba a 10,6 km; hubo rayos ≤10 km desde las 04:22 y un mínimo de 0,2 km. El sitio no mostró ninguno de los rayos a 2,6 km de 04:20–04:50. Con el prototipo cada 1 min: alerta a las 04:19 e inmediata a las 04:23. **Propuesta concreta de piloto: [`piloto.md`](piloto.md).**
 
 > **Borrador para auditoría.** Nada de esto está conectado a producción. No hay workflow,
 > no hay secretos ni notificaciones reales, y no se modifica el panel, el cron ni los datos.
@@ -135,6 +137,7 @@ El servicio es independiente del panel, de Pages y del pronóstico. La política
 - Los avisos reemplazados se invalidan aunque ya hubieran sido aceptados sin ack.
 - **No entregado en 30 min:** expira; nunca llega tarde como si fuera actual. Si el peligro sigue, en el mismo ciclo se emite un aviso **nuevo** con la hora y la distancia actuales.
 - **Un nivel mayor** deja obsoletos los avisos menores aún no entregados.
+- **Reescalado dentro del episodio:** si el nivel queda 15 min por debajo del último aviso, el umbral baja; si vuelve a subir, se avisa otra vez. Es lo que pasó el 20-dic: la tormenta se alejó a 17–33 km y volvió a 0,2 km.
 - **Un episodio nuevo** deja obsoleto un aviso de cierre viejo que no se entregó.
 - **Un cierre** deja obsoletos los avisos de nivel pendientes.
 - **Limitación:** el recordatorio por falta de ack (a los 5 y 10 min) repite el texto original, con la distancia de ese momento. A los 30 min ese aviso vence; si el peligro sigue, sale uno nuevo con la hora y la distancia actuales. Sin ack, eso da un aviso fresco cada ~30 min mientras dure el peligro (ver `simulacion_60s_sin_ack.json`).
@@ -182,7 +185,7 @@ Los resultados están en `incidente-2026-12-19/simulacion_60s.json` y `simulacio
 
 ## 6. Pruebas sandbox (`tests/test_glm_alert_service.py`)
 
-**37 pruebas, sin red ni secretos:**
+**40 pruebas, sin red ni secretos:**
 - deduplicación y huecos;
 - demora del proveedor fuera de tolerancia;
 - reintento de escenas;
@@ -201,7 +204,9 @@ Los resultados están en `incidente-2026-12-19/simulacion_60s.json` y `simulacio
 
 **Tercera auditoría de ChatGPT (5 regresiones):** una prealerta vieja aceptada nunca se reenvía tras la inmediata; ningún reenvío pasado su vencimiento tras 40 min con el proceso detenido; aviso nuevo si el peligro persiste; ningún aviso de degradación tras la recuperación; historial de aceptación separado. Con `c63492d` fallan las 5.
 
-**Suite completa del repo:** 238 pruebas OK, con 1 omitida en esta rama sin el PR #11. Junto con los archivos del PR #11 (`238feff`): 257 OK.
+**Segundo incidente (3 pruebas):** tras 15 min por debajo del último nivel avisado, un nuevo ascenso vuelve a avisar; una baja breve no. Con `67fe200` fallan 2 de 3; la tercera es una salvaguarda.
+
+**Suite completa del repo:** 241 pruebas OK, con 1 omitida en esta rama sin el PR #11. Junto con los archivos del PR #11 (`238feff`): 260 OK.
 
 ## 7. Reproducir
 

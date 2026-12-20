@@ -34,6 +34,7 @@ RETRY_SCENE_FOR = dt.timedelta(minutes=15)
 MAX_SCENE_ATTEMPTS = 3
 DEGRADED_AFTER = dt.timedelta(minutes=10)
 CLOSE_AFTER = dt.timedelta(minutes=20)
+DEESCALATE_AFTER = dt.timedelta(minutes=15)  # nivel más bajo sostenido: se puede volver a avisar
 KEEP_FLASHES = dt.timedelta(minutes=60)
 KEEP_SCENES = dt.timedelta(hours=3)
 BACKOFF = (30, 60, 120, 300, 600)         # segundos entre reintentos de entrega
@@ -174,10 +175,23 @@ def decide(state, result, now):
     if level == "unknown":
         return
     rank = RANK[level]
+    if ep["active"] and rank < ep["notified_rank"]:
+        # Incidente 20-dic: la tormenta se alejó (17-33 km) y volvió a 0,2 km dentro del
+        # mismo episodio. Tras 15 min por debajo del último nivel avisado, el umbral de
+        # aviso baja al máximo observado en ese lapso; si vuelve a subir, se avisa otra vez.
+        ep["lower_since"] = ep.get("lower_since") or iso(now)
+        ep["lower_max"] = max(ep.get("lower_max") or 0, rank)
+        if now - parse_utc(ep["lower_since"]) >= DEESCALATE_AFTER:
+            _log(state, now, "deescalated", from_rank=ep["notified_rank"], to_rank=ep["lower_max"])
+            ep["notified_rank"] = ep["lower_max"]
+            ep["lower_since"], ep["lower_max"] = None, None
+    else:
+        ep["lower_since"], ep["lower_max"] = None, None
     if rank >= 1:
         ep["quiet_since"] = None
         if not ep["active"] or rank > ep["notified_rank"]:
             ep["active"], ep["notified_rank"] = True, rank
+            ep["lower_since"], ep["lower_max"] = None, None
             _enqueue(state, now, "level", level, result.get("closest_km"))
         return
     # no_detection_within_50km: la política (#11) solo lo da con cobertura completa.

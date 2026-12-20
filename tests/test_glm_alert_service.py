@@ -434,6 +434,35 @@ class RegressionChatGPTAudit3(unittest.TestCase):
         self.assertFalse(m["pending_send"])
 
 
+
+class SecondIncidentRegression(unittest.TestCase):
+    """Incidente 20-dic: inmediata, se aleja a prealerta y vuelve a <=10 km en el mismo episodio."""
+
+    def levels_sent(self, plan):
+        st, tx = svc.new_state(), Recorder()
+        for m, (lvl, km) in plan:
+            run(st, ScriptedPolicy(lvl, km), tx, T0 + dt.timedelta(minutes=m))
+        return [x.split("-level-")[1] for x in tx.sent if "-level-" in x]
+
+    def test_return_after_sustained_lower_level_is_notified_again(self):
+        plan = [(m, ("immediate", 3)) for m in range(10, 20)]
+        plan += [(m, ("prealert", 30)) for m in range(20, 40)]
+        plan += [(m, ("immediate", 0.2)) for m in range(40, 45)]
+        self.assertEqual(self.levels_sent(plan), ["immediate", "immediate"])
+
+    def test_brief_dip_does_not_renotify(self):
+        plan = [(m, ("immediate", 3)) for m in range(10, 20)]
+        plan += [(m, ("prealert", 30)) for m in range(20, 30)]  # solo 10 min
+        plan += [(m, ("immediate", 2)) for m in range(30, 35)]
+        self.assertEqual(self.levels_sent(plan), ["immediate"])
+
+    def test_rise_to_intermediate_after_dip_notifies_that_level(self):
+        plan = [(m, ("immediate", 3)) for m in range(10, 20)]
+        plan += [(m, ("prealert", 30)) for m in range(20, 40)]
+        plan += [(m, ("alert", 18)) for m in range(40, 45)]
+        self.assertEqual(self.levels_sent(plan), ["immediate", "alert"])
+
+
 POLICY = ROOT / "scripts" / "lightning_alert_policy.py"
 
 

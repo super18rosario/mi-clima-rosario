@@ -1,0 +1,97 @@
+# Propuesta de piloto independiente de alerta de rayos (BORRADOR, sin activar)
+
+> **Nada de esto está creado ni contratado.** Cada paso marcado con **[Sergio]** requiere su
+> autorización explícita. No se toca el sitio publicado, el cron, los secretos del repositorio
+> ni los datos. Las pruebas en verde (CI) **no** demuestran entrega al celular: eso solo se
+> prueba con el piloto real.
+
+Horas en Uruguay (UY).
+
+## Por qué hace falta: dos incidentes en 14 horas
+
+| | 19-dic | 20-dic |
+|---|---|---|
+| **Primer rayo ≤50 km** | 17:16:35 (49,5 km) | 04:17:48, **ya a 10,6 km**: la tormenta se formó encima |
+| **Primer rayo ≤10 km** | 20:00:28 | 04:22:18 (5,5 km) |
+| **Mínimo** | 1,6 km | **0,2 km** (06:50 y 07:00) |
+| **Qué mostró el sitio** | ≤50 km recién a las 18:41; nunca 25 ni 10 km | Publicó a las 04:05 (0 a ≤50 km) y a las 05:30 (27,5 km). Los rayos a 2,6 km de 04:20–04:50 **nunca aparecieron**. |
+| **Prototipo, cada 1 min (simulado)** | 17:17 prealerta · 19:03 alerta · 20:01 inmediata | **04:19 alerta · 04:23 inmediata** · 05:53 y 06:24 alerta · 06:45 inmediata |
+
+**Lección del 20-dic:**
+- Una tormenta puede **nacer** sobre Rosario. La prealerta a 50 km no siempre da margen.
+- La latencia total importa más que el umbral.
+- El sitio actual revisa cada ~85 min: no sirve como alerta.
+
+## Diseño del piloto
+
+```
+NOAA S3 (GLM, cada 20 s) ──► ejecutor cada 1 min ──► política #11 ──► servicio #12 ──► transporte ──► celular
+                                   │                                     │                      │
+                                   └─► latido (ping) ──► vigilante externo ┘   estado (archivo)  └─► "Recibido" (ack)
+```
+
+### 1. Ejecutor cada 1 minuto (elegir uno)
+
+| | **B. AWS Lambda + EventBridge Scheduler (recomendado)** | **C. Equipo propio (Raspberry Pi o PC)** |
+|---|---|---|
+| **Dónde** | us-east-1, la misma región del bucket `noaa-goes19`: descarga rápida y sin costo de transferencia entre servicios de la región | En Rosario o en otra casa |
+| **Cadencia** | `rate(1 minute)` | `cron` cada minuto |
+| **Estado** | Un objeto JSON en S3 (`save_state` atómico) | Archivo local (`save_state`) |
+| **Costo estimado** | Unas 43 200 ejecuciones al mes, de ~5–10 s con 512 MB, son ~110–220 mil GB-s. Cabe en las cuotas gratuitas publicadas de Lambda (1 M de solicitudes y 400 mil GB-s al mes) y de EventBridge Scheduler. Sin cuota gratuita, del orden de 1–4 USD/mes. **[Sergio] verificar en la página oficial de precios de AWS antes de decidir**: las condiciones de la cuota gratuita cambian. | 0 USD si el equipo ya existe; luz e internet propios |
+| **Riesgo principal** | Hace falta una cuenta con tarjeta, lo que equivale a contratar un servicio nuevo: **[Sergio]** | Falla justo cuando una tormenta corta la luz o internet. Necesita UPS. |
+| **Dependencias** | `netCDF4` o `h5py` empaquetados en una capa de Lambda | Python 3 + `netCDF4` |
+
+El cron de GitHub Actions se **descarta** como canal crítico: el 18 y 19-dic disparó 10 de 48 veces, sin SLA.
+
+### 2. Vigilancia externa de salud (obligatoria)
+
+- **Latido:** el ejecutor hace un ping al terminar cada ciclo. Si faltan 3 pings (3 min), el vigilante avisa por **otro** canal: «el servicio de rayos NO está funcionando».
+- **Opciones:** un servicio de tipo *dead man's switch*, como Healthchecks.io, con un plan gratuito para pocos chequeos, o un segundo ejecutor independiente.
+- Sin esto, un servicio caído se confunde con «no hay rayos».
+
+### 3. Transporte al celular
+
+| | **ntfy (recomendado para el piloto)** | **Web Push en la PWA** | **Telegram** |
+|---|---|---|---|
+| **Qué instala Sergio** | La app ntfy (Android o iPhone) | Nada; en iPhone hay que agregar el sitio a la pantalla de inicio (iOS 16.4+) | La app Telegram |
+| **Secreto** | Nombre de tema largo e imposible de adivinar, o un token de acceso | Par de claves VAPID (la privada, en el ejecutor) | Token del bot |
+| **Cambios en el sitio** | Ninguno | **Sí**: `service-worker.js` (manejador de push) e `index.html` (suscripción). Cambia producción: **[Sergio]** | Ninguno |
+| **Ack** | Botón de acción que llama a una URL del ejecutor | Clic en la notificación → URL del ejecutor | Botón del bot (requiere webhook o consulta periódica) |
+| **Prioridad / sonido** | Prioridad máxima configurable | Depende del sistema | Normal |
+
+Recomendación: **ntfy en el piloto**, sin tocar el sitio. Web Push puede venir en una segunda fase.
+
+### 4. Fases y criterios verificables
+
+1. **Sombra (7 días, sin notificaciones).**
+   - El ejecutor corre cada minuto y solo registra.
+   - **Criterio:** ≥99 % de minutos ejecutados; cobertura y huecos registrados; ningún «cierre» con huecos.
+   - Comparación con la reconstrucción NOAA (`glm_incident_replay.py`) de cualquier tormenta ocurrida en esos días.
+2. **Prueba de entrega con un tema de prueba.**
+   - Mensajes marcados «PRUEBA» al celular de Sergio.
+   - **Criterio:** latencia medida de punta a punta, desde la hora real del destello, pasando por la aceptación del proveedor, hasta el ack en el celular. Se registran las tres marcas por separado.
+3. **Piloto real** con los umbrales 50/25/10 km.
+   - Cada mensaje aclara: «GLM estima rayos totales; no es aviso de INUMET».
+   - Revisión de cada episodio.
+4. **Integración con el sitio** (opcional): Web Push, refresco del panel. Va en un PR aparte.
+
+### 5. Prerrequisitos **[Sergio]**
+
+- Elegir el ejecutor: B (cuenta AWS con tarjeta) o C (equipo).
+- Instalar ntfy y elegir el tema, o elegir otro transporte.
+- Crear la cuenta del vigilante externo.
+- Guardar los secretos solo en el ejecutor (variables cifradas de Lambda o un archivo local con permisos 600). **Nunca en este repositorio.**
+- Autorizar cada fase por separado.
+
+### 6. Lo que ya está listo y probado (sandbox)
+
+- `scripts/glm_alert_service.py`, con 40 pruebas: ingesta, cobertura, episodios, reescalado tras alejamiento, degradación, entrega, reintentos, vencimiento, ack y estado atómico.
+- La política del PR #11 (`238feff`), formato v2.
+- **Reproducciones con datos NOAA reales:** las dos tormentas reconstruidas coinciden exactamente con lo que publicó producción.
+- **Falta para el piloto:**
+  - el adaptador del ejecutor: listar S3 cada minuto, leer, `step` y `save_state`;
+  - el transporte real;
+  - el endpoint de ack;
+  - el latido.
+
+  Son piezas chicas, pero necesitan las decisiones anteriores.
