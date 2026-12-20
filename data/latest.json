@@ -1,5 +1,5 @@
 {
-  "collected_at_utc": "2026-12-20T03:31:04.576866Z",
+  "collected_at_utc": "2026-12-20T05:12:08.467946Z",
   "collection_local_date": "2026-12-20",
   "coordinates": {
     "latitude": -34.312,
@@ -175,8 +175,8 @@
   "errors": {},
   "evaluation_issue": {
     "in_window": false,
-    "issued_local": "00:31",
-    "minutes_from_reference": 1229,
+    "issued_local": "02:12",
+    "minutes_from_reference": 1128,
     "reference_local": "21:00",
     "window_local": "15:00-24:00"
   },
