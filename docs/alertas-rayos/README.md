@@ -95,7 +95,7 @@ Propuestas para el PR #11, a decisión de ChatGPT:
 - recibir `[(hora, km)]` y filtrar por edad dentro de `evaluate`; o
 - usar el destello más reciente y que el llamador declare la ventana.
 
-Este prototipo lo evita recortando la ventana exactamente a now−5 min; está probado.
+**Corregido en el PR #11 (`238feff`, formato v2):** `detections: [[hora, km], ...]` filtrado destello por destello, más `coverage_end_utc`. Este prototipo ya envía el formato v2: todos los destellos con su hora real, sin recorte previo, y `coverage_end_utc` solo si no hay huecos. El formato v1 no se usa.
 
 **Observación:** `coverage_complete=True` depende enteramente del llamador. El prototipo la calcula a partir de huecos reales entre escenas legibles.
 
@@ -108,7 +108,8 @@ El servicio es independiente del panel, de Pages y del pronóstico. La política
 - Las escenas ilegibles se reintentan hasta 3 veces durante 15 min.
 
 **Cobertura**
-- La ventana va de now−5 min a now−90 s.
+- El intervalo verificado va de now−5 min a now−90 s.
+- `coverage_end_utc` se envía solo si no hay huecos; si los hay, `None`, sin evidencia negativa.
 - Cualquier hueco de escenas hace que la cobertura cuente como incompleta.
 
 **Episodio**
@@ -117,6 +118,8 @@ El servicio es independiente del panel, de Pages y del pronóstico. La política
 - La **calidad de cobertura** se vigila aparte del **nivel de peligro**.
 - Avisa de **servicio degradado** tras 10 min de `unknown` **o** de cobertura incompleta, aunque haya un nivel positivo («NO significa que no haya peligro»).
 - Cierra el episodio solo tras **20 min continuos** sin detecciones y con cobertura completa («no es un cese oficial»). Cualquier minuto degradado reinicia el plazo.
+- Si pasan más de 5 min entre evaluaciones (pulso perdido o reinicio), el plazo también se reinicia.
+- Antes de cerrar, se verifica en los datos guardados que no haya huecos de escenas ni destellos ≤50 km desde el inicio de la calma menos 5 min. No alcanza con que «hubo dos evaluaciones tranquilas».
 
 **Entrega**
 - La entrega es **al menos una vez**. Cada mensaje tiene un id estable entre reintentos y reenvíos, que el transporte real debe usar como clave de idempotencia del proveedor.
@@ -124,15 +127,18 @@ El servicio es independiente del panel, de Pages y del pronóstico. La política
 - El estado se guarda de forma atómica (archivo temporal + rename).
 - Reintentos con backoff de 30 s, 60 s, 120 s, 300 s y 600 s.
 - **Aceptado sin ack:** se reenvía a los 5 min, hasta 2 veces.
-- **No entregado en 30 min:** expira; nunca llega tarde como si fuera actual.
+- **No entregado en 30 min:** expira; nunca llega tarde como si fuera actual. Si el peligro sigue, en el mismo ciclo se emite un aviso **nuevo** con la hora y la distancia actuales.
 - **Un nivel mayor** deja obsoletos los avisos menores aún no entregados.
+- **Un episodio nuevo** deja obsoleto un aviso de cierre viejo que no se entregó.
+- **Un cierre** deja obsoletos los avisos de nivel pendientes.
+- **Limitación:** el recordatorio por falta de ack repite el texto original, con la distancia de ese momento.
 - Cada intento queda registrado.
 - La **aceptación del proveedor** se registra aparte de la **confirmación (ack)** del dispositivo.
 - El único transporte incluido escribe en un archivo local.
 
 ### Simulación sobre el incidente real (`scripts/glm_alert_simulate.py`)
 
-Cada escena se usa recién desde su `LastModified` real, con la política del PR #11 en `5e4a1fe`.
+Cada escena se usa recién desde su `LastModified` real, con la política del PR #11 en `238feff` (formato v2). Los horarios coinciden con los obtenidos con `5e4a1fe`.
 
 | Cadencia del servicio | Prealerta (≤50) | Alerta (≤25) | Inmediata (≤10) |
 |---|---|---|---|
@@ -170,7 +176,7 @@ Los resultados están en `incidente-2026-12-19/simulacion_60s.json` y `simulacio
 
 ## 6. Pruebas sandbox (`tests/test_glm_alert_service.py`)
 
-**26 pruebas, sin red ni secretos:**
+**32 pruebas, sin red ni secretos:**
 - deduplicación y huecos;
 - demora del proveedor fuera de tolerancia;
 - reintento de escenas;
@@ -183,9 +189,11 @@ Los resultados están en `incidente-2026-12-19/simulacion_60s.json` y `simulacio
 - regresiones de la auditoría de ChatGPT (9): un `unknown` interrumpe el plazo de cierre; un positivo degradado activa la vigilancia y nunca cuenta como calma; reenvío sin ack con el mismo id; expiración; reemplazo por un nivel mayor; guardado atómico; precisión de distancia. Con el código anterior fallan 8 de 9; la novena es una salvaguarda;
 - transporte local.
 
-**Prueba de punta a punta (E2E) con la política del PR #11:** se activa sola si `scripts/lightning_alert_policy.py` existe. Corrida localmente con `5e4a1fe`: OK.
+**Prueba de punta a punta (E2E) con la política del PR #11:** se activa sola si `scripts/lightning_alert_policy.py` existe. Corrida localmente con `238feff`: OK.
 
-**Suite completa del repo:** 227 pruebas OK, con 1 omitida en esta rama sin el PR #11.
+**Segunda auditoría de ChatGPT (6 regresiones):** continuidad real para cerrar; hueco entre evaluaciones; hueco en los datos guardados; reemisión tras vencimiento si el peligro sigue; ninguna reemisión si terminó; cierre viejo reemplazado por un episodio nuevo. Con `68bf53d` fallan 4 de 6; las otras 2 son salvaguardas.
+
+**Suite completa del repo:** 233 pruebas OK, con 1 omitida en esta rama sin el PR #11. Junto con los archivos del PR #11 (`238feff`): 252 OK.
 
 ## 7. Reproducir
 

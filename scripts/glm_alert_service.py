@@ -94,38 +94,50 @@ def ingest(state, items, fetch, now):
     state["flashes"] = [f for f in state["flashes"] if now - parse_utc(f[0]) <= KEEP_FLASHES]
 
 
+def _scene_list(state):
+    return sorted(({"start": parse_utc(r["start"]), "end": parse_utc(r["end"]), "readable": r["readable"]}
+                   for r in state["scenes"].values()), key=lambda s: s["start"])
+
+
 def observe(state, now):
-    """Observación para la política: destellos con hora real en la ventana."""
-    # La política (#11) toma como edad la del destello MÁS ANTIGUO y rechaza >5 min:
-    # la ventana debe empezar exactamente en now-5 min o todo pasa a 'unknown'.
+    """Observación v2 para la política del PR #11 (238feff).
+
+    detections: pares [hora real, km] sin recortar; la política filtra cada uno
+    por edad (0-5 min), así un destello viejo nunca silencia uno reciente.
+    coverage_end_utc: fin del intervalo verificado [now-5 min, now-90 s], solo
+    si no hay huecos; si los hay, None (sin evidencia negativa).
+    """
     start = now - WINDOW
     end = now - ALLOWANCE
-    scenes = sorted(({"start": parse_utc(r["start"]), "end": parse_utc(r["end"]), "readable": r["readable"]}
-                     for r in state["scenes"].values()), key=lambda s: s["start"])
+    scenes = _scene_list(state)
     gaps = find_gaps(scenes, start, end)
-    recent = [(parse_utc(t), km) for t, km, _ in state["flashes"] if start <= parse_utc(t) <= now]
-    readable_ends = [s["end"] for s in scenes if s["readable"]]
-    if recent:
-        observed = min(t for t, _ in recent)
-    elif readable_ends:
-        observed = max(readable_ends)
-    else:
-        observed = None
-    return {"observed_at_utc": iso(observed) if observed else None,
+    detections = [[t, km] for t, km, _ in state["flashes"] if parse_utc(t) <= now]
+    return {"detections": detections,
             "coverage_complete": not gaps,
-            "distances_km": [km for _, km in recent],
+            "coverage_end_utc": None if gaps else iso(end),
+            "has_data": bool(detections) or any(s["readable"] for s in scenes),
             "gaps": [[iso(a), iso(b)] for a, b in gaps]}
+
+
+def quiet_verified(state, since, now):
+    """Cierre: datos continuos y sin destellos <=50 km desde since-5 min (no por cadencia)."""
+    start, end = since - WINDOW, now - ALLOWANCE
+    if find_gaps(_scene_list(state), start, end):
+        return False
+    return not any(km <= 50 and start <= parse_utc(t) <= now for t, km, _ in state["flashes"])
 
 
 def _enqueue(state, now, kind, level, km=None):
     msg_id = f"{iso(now)}-{kind}-{level}"
     if any(m["id"] == msg_id for m in state["outbox"]):
         return
-    if kind == "level":  # un aviso mayor deja obsoletos los menores aún no entregados
-        for m in state["outbox"]:
-            if m["kind"] == "level" and not m["delivered"] and not m.get("expired"):
-                m["expired"] = "superseded"
-                _log(state, now, "superseded", id=m["id"], by=msg_id)
+    # Un aviso nuevo deja obsoletos los pendientes que ya no son ciertos: un nivel
+    # reemplaza niveles menores y cierres viejos; un cierre reemplaza niveles pendientes.
+    stale = {"level": ("level", "closed"), "closed": ("level",)}.get(kind, ())
+    for m in state["outbox"]:
+        if m["kind"] in stale and not m["delivered"] and not m.get("expired") and not m["acked"]:
+            m["expired"] = "superseded"
+            _log(state, now, "superseded", id=m["id"], by=msg_id)
     state["outbox"].append({"id": msg_id, "kind": kind, "level": level,
                             "text": TEXT[level if kind == "level" else kind].format(
                                 km=None if km is None else f"{km:.0f}",
@@ -139,6 +151,12 @@ def _enqueue(state, now, kind, level, km=None):
 def decide(state, result, now):
     """Separa calidad de cobertura (degradado) de nivel de peligro."""
     ep = state["episode"]
+    last = ep.get("last_eval")
+    ep["last_eval"] = iso(now)
+    if last and now - parse_utc(last) > WINDOW:
+        # Evaluaciones perdidas (pulso, reinicio): la calma no se puede afirmar.
+        ep["quiet_since"] = None
+        _log(state, now, "evaluation_gap", since=last)
     level = result.get("level")
     degraded = level == "unknown" or result.get("degraded", True) is not False
     if degraded:
@@ -164,9 +182,25 @@ def decide(state, result, now):
     # no_detection_within_50km: la política (#11) solo lo da con cobertura completa.
     if ep["active"] and not degraded:
         ep["quiet_since"] = ep["quiet_since"] or iso(now)
-        if now - parse_utc(ep["quiet_since"]) >= CLOSE_AFTER:
+        if (now - parse_utc(ep["quiet_since"]) >= CLOSE_AFTER
+                and quiet_verified(state, parse_utc(ep["quiet_since"]), now)):
             _enqueue(state, now, "closed", "closed")
             ep.update(active=False, notified_rank=-1, quiet_since=None)
+
+
+def expire_old(state, now):
+    """Vence avisos no entregados de más de 30 min (antes de decidir, en cada ciclo)."""
+    ep = state["episode"]
+    for m in state["outbox"]:
+        if m.get("expired") or m["acked"] or m["delivered"]:
+            continue
+        if now - parse_utc(m["created"]) > EXPIRE_AFTER:
+            m["expired"] = "too_old"
+            _log(state, now, "expired", id=m["id"])
+            if m["kind"] == "level" and ep["active"] and RANK[m["level"]] >= ep["notified_rank"]:
+                # Si el peligro persiste, decide() emite un aviso nuevo con la hora actual.
+                ep["notified_rank"] = -1
+                _log(state, now, "rearmed_after_expiry", id=m["id"])
 
 
 def deliver(state, transport, now):
@@ -176,6 +210,7 @@ def deliver(state, transport, now):
     usarlo como clave de idempotencia del proveedor cuando exista. Si el proceso cae
     entre la aceptación y save_state, el mensaje se reenviará con el mismo id.
     """
+    expire_old(state, now)
     for m in state["outbox"]:
         if m.get("expired") or m["acked"]:
             continue
@@ -188,10 +223,6 @@ def deliver(state, transport, now):
                 _log(state, now, "resend_no_ack", id=m["id"], resend=m["resends"])
             else:
                 continue
-        if now - parse_utc(m["created"]) > EXPIRE_AFTER:
-            m["expired"] = "too_old"
-            _log(state, now, "expired", id=m["id"])
-            continue
         if parse_utc(m["next_try"]) > now:
             continue
         m["attempts"] += 1
@@ -233,7 +264,8 @@ def load_state(path):
 def step(state, items, fetch, policy, transport, now):
     ingest(state, items, fetch, now)
     obs = observe(state, now)
-    result = policy(obs, now) if obs["observed_at_utc"] else {"level": "unknown", "degraded": True}
+    result = policy(obs, now) if obs["has_data"] else {"level": "unknown", "degraded": True}
+    expire_old(state, now)
     decide(state, result, now)
     deliver(state, transport, now)
     return obs, result

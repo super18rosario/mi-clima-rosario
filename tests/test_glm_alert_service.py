@@ -89,15 +89,17 @@ class ReplayHelpers(unittest.TestCase):
 
 
 class ObserveTests(unittest.TestCase):
-    def test_complete_coverage_and_window_starts_at_policy_max_age(self):
+    def test_v2_observation_passes_every_timed_detection(self):
         st, now = svc.new_state(), T0 + dt.timedelta(minutes=10)
         old = now - dt.timedelta(minutes=5, seconds=1)
         fresh = now - dt.timedelta(minutes=1)
         svc.ingest(st, scenes_until(now), lambda k: [(old, 3.0), (fresh, 20.0)] if k == key_at(T0 + dt.timedelta(minutes=8)) else [], now)
         obs = svc.observe(st, now)
         self.assertTrue(obs["coverage_complete"])
-        self.assertEqual(obs["distances_km"], [20.0])  # el destello de 5:01 queda fuera
-        self.assertEqual(obs["observed_at_utc"], svc.iso(fresh))
+        self.assertEqual(obs["coverage_end_utc"], svc.iso(now - svc.ALLOWANCE))
+        # Sin recorte previo: la política del PR #11 filtra cada destello por edad.
+        self.assertEqual(sorted(km for _, km in obs["detections"]), [3.0, 20.0])
+        self.assertNotIn("observed_at_utc", obs)
 
     def test_missing_scene_is_a_gap(self):
         now = T0 + dt.timedelta(minutes=10)
@@ -105,6 +107,7 @@ class ObserveTests(unittest.TestCase):
         svc.ingest(st, scenes_until(now, skip={now - dt.timedelta(minutes=3)}), lambda k: [], now)
         obs = svc.observe(st, now)
         self.assertFalse(obs["coverage_complete"])
+        self.assertIsNone(obs["coverage_end_utc"])
         self.assertEqual(len(obs["gaps"]), 1)
 
     def test_provider_delay_beyond_allowance_is_incomplete(self):
@@ -300,7 +303,79 @@ class RegressionChatGPTAudit(unittest.TestCase):
         st, now = svc.new_state(), T0 + dt.timedelta(minutes=10)
         k = key_at(now - dt.timedelta(minutes=2))
         svc.ingest(st, scenes_until(now), lambda key: [(now - dt.timedelta(minutes=2), 50.004)] if key == k else [], now)
-        self.assertEqual(svc.observe(st, now)["distances_km"], [50.004])
+        self.assertEqual([km for _, km in svc.observe(st, now)["detections"]], [50.004])
+
+
+
+class RegressionChatGPTAudit2(unittest.TestCase):
+    """Segunda auditoría de ChatGPT sobre 68bf53d (Issue #4)."""
+
+    def test_close_requires_real_continuity_not_two_evaluations(self):
+        # Reproducción de ChatGPT: alert t0, quiet t0+1, quiet t0+40 sin evaluaciones ni escenas.
+        st = svc.new_state()
+        svc.decide(st, {"level": "alert", "closest_km": 20, "degraded": False}, T0)
+        quiet = {"level": "no_detection_within_50km", "degraded": False}
+        svc.decide(st, quiet, T0 + dt.timedelta(minutes=1))
+        svc.decide(st, quiet, T0 + dt.timedelta(minutes=40))
+        self.assertFalse(any(m["kind"] == "closed" for m in st["outbox"]))
+
+    def test_evaluation_gap_restarts_quiet_period_even_with_scenes(self):
+        st, tx = svc.new_state(), Recorder()
+        run(st, ScriptedPolicy("alert", 20), tx, T0 + dt.timedelta(minutes=10))
+        run(st, ScriptedPolicy(), tx, T0 + dt.timedelta(minutes=11))
+        for m in range(25, 45):  # 14 min sin evaluar; luego 19 min de calma
+            run(st, ScriptedPolicy(), tx, T0 + dt.timedelta(minutes=m))
+        self.assertFalse(any(m["kind"] == "closed" for m in st["outbox"]))
+        run(st, ScriptedPolicy(), tx, T0 + dt.timedelta(minutes=45))
+        self.assertTrue(any(m["kind"] == "closed" for m in st["outbox"]))
+
+    def test_close_refused_if_stored_data_shows_gap_or_flash(self):
+        st, tx = svc.new_state(), Recorder()
+        hole = T0 + dt.timedelta(minutes=20)
+        run(st, ScriptedPolicy("alert", 20), tx, T0 + dt.timedelta(minutes=10))
+        for m in range(11, 40):
+            run(st, ScriptedPolicy(), tx, T0 + dt.timedelta(minutes=m), skip={hole})
+        # El doble de prueba dice "calma" pero los datos guardados tienen un hueco.
+        self.assertFalse(any(m["kind"] == "closed" for m in st["outbox"]))
+
+    def test_expired_alert_reissued_while_danger_persists(self):
+        # Reproducción de ChatGPT: inmediata t0, proveedor caído, recupera a t+31.
+        st, tx = svc.new_state(), Recorder(fail_times=10**6)
+        t = T0 + dt.timedelta(minutes=10)
+        run(st, ScriptedPolicy("immediate", 4), tx, t)
+        for m in range(1, 31):
+            run(st, ScriptedPolicy("immediate", 4), tx, t + dt.timedelta(minutes=m))
+        tx.fail_times = 0
+        run(st, ScriptedPolicy("immediate", 4), tx, t + dt.timedelta(minutes=31))
+        run(st, ScriptedPolicy("immediate", 4), tx, t + dt.timedelta(minutes=32))
+        self.assertEqual(st["outbox"][0]["expired"], "too_old")
+        self.assertEqual(len(tx.sent), 1)
+        self.assertTrue(tx.sent[0].startswith(svc.iso(t + dt.timedelta(minutes=31))))
+        self.assertIn("immediate", tx.sent[0])
+
+    def test_expired_alert_not_reissued_after_danger_ends(self):
+        st, tx = svc.new_state(), Recorder(fail_times=10**6)
+        t = T0 + dt.timedelta(minutes=10)
+        run(st, ScriptedPolicy("immediate", 4), tx, t)
+        for m in range(1, 40):
+            run(st, ScriptedPolicy("unknown"), tx, t + dt.timedelta(minutes=m))
+        tx.fail_times = 0
+        run(st, ScriptedPolicy("unknown"), tx, t + dt.timedelta(minutes=40))
+        self.assertFalse(any("level" in x for x in tx.sent))
+
+    def test_new_episode_supersedes_pending_old_close(self):
+        st, tx = svc.new_state(), Recorder()
+        run(st, ScriptedPolicy("alert", 20), tx, T0 + dt.timedelta(minutes=10))
+        tx.fail_times = 10**6
+        for m in range(11, 32):
+            run(st, ScriptedPolicy(), tx, T0 + dt.timedelta(minutes=m))
+        closed = next(m for m in st["outbox"] if m["kind"] == "closed")
+        run(st, ScriptedPolicy("prealert", 45), tx, T0 + dt.timedelta(minutes=33))
+        tx.fail_times = 0
+        svc.deliver(st, tx, T0 + dt.timedelta(minutes=40))
+        self.assertEqual(closed["expired"], "superseded")
+        self.assertFalse(any("closed" in x for x in tx.sent))
+        self.assertTrue(any("prealert" in x for x in tx.sent))
 
 
 POLICY = ROOT / "scripts" / "lightning_alert_policy.py"
