@@ -13,18 +13,18 @@
       "versus": [
         {
           "ci95_c": [
-            -0.494,
-            -0.084
+            -0.498,
+            -0.089
           ],
-          "mean_diff_c": -0.298,
+          "mean_diff_c": -0.303,
           "rival": "ecmwf"
         },
         {
           "ci95_c": [
-            -0.604,
-            0.066
+            -0.605,
+            0.064
           ],
-          "mean_diff_c": -0.258,
+          "mean_diff_c": -0.26,
           "rival": "gfs"
         }
       ]
@@ -216,8 +216,8 @@
     ]
   },
   "history_from_utc": "2026-11-21T12:40:36Z",
-  "history_readings": 4136,
-  "history_to_utc": "2026-12-20T22:59:41Z",
+  "history_readings": 4146,
+  "history_to_utc": "2026-12-21T00:19:41Z",
   "issue_local_times": {
     "2026-11-23": {
       "aifs": "08:34",
@@ -392,14 +392,14 @@
     "aifs": {
       "hourly": {
         "bias_c": -0.66,
-        "mae_c": 1.7,
-        "n": 595,
+        "mae_c": 1.69,
+        "n": 596,
         "rmse_c": 2.22
       },
       "hourly_bias_by_period_c": {
         "madrugada": 0.17,
         "mañana": -0.49,
-        "noche": -0.4,
+        "noche": -0.41,
         "tarde": -1.93
       },
       "tmax": {
@@ -419,13 +419,13 @@
       "hourly": {
         "bias_c": -1.15,
         "mae_c": 1.79,
-        "n": 571,
+        "n": 572,
         "rmse_c": 2.34
       },
       "hourly_bias_by_period_c": {
         "madrugada": -0.06,
         "mañana": -1.34,
-        "noche": -1.06,
+        "noche": -1.07,
         "tarde": -2.14
       },
       "tmax": {
@@ -444,14 +444,14 @@
     "gfs": {
       "hourly": {
         "bias_c": -1.03,
-        "mae_c": 1.77,
-        "n": 595,
-        "rmse_c": 2.23
+        "mae_c": 1.76,
+        "n": 596,
+        "rmse_c": 2.22
       },
       "hourly_bias_by_period_c": {
         "madrugada": -0.9,
         "mañana": -1.25,
-        "noche": -1.28,
+        "noche": -1.27,
         "tarde": -0.7
       },
       "tmax": {
@@ -471,13 +471,13 @@
       "hourly": {
         "bias_c": -0.87,
         "mae_c": 1.47,
-        "n": 595,
+        "n": 596,
         "rmse_c": 2.0
       },
       "hourly_bias_by_period_c": {
         "madrugada": 0.09,
         "mañana": -1.32,
-        "noche": -0.55,
+        "noche": -0.54,
         "tarde": -1.71
       },
       "tmax": {
