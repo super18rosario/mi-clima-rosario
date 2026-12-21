@@ -5,8 +5,8 @@
   "station_name": "Cardona G4",
   "location": "Cardona, Soriano, Uruguay",
   "source_url": "https://www.inumet.gub.uy/tiempo/estaciones-meteorologicas-automaticas",
-  "observed_at_utc": "2026-12-21T07:00:00Z",
-  "collected_at_utc": "2026-12-21T07:31:22.798088Z",
-  "temperature_c": 22.1,
+  "observed_at_utc": "2026-12-21T09:00:00Z",
+  "collected_at_utc": "2026-12-21T09:20:58.476987Z",
+  "temperature_c": 21.7,
   "observation": true
 }
