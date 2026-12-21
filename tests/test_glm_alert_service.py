@@ -661,6 +661,44 @@ class RegressionChatGPTAudit5(unittest.TestCase):
         self.assertEqual(tx.sent[0], tx.sent[1], "repetición con el mismo id: deduplicable")
 
 
+
+class LeaseDeadlineAndFencing(unittest.TestCase):
+    """Sexta revisión de ChatGPT sobre b7b6c96: el lease vence aunque el dueño siga vivo."""
+
+    def test_slow_evaluation_past_deadline_sends_nothing(self):
+        store, tx = svc.MemoryStore(), Recorder()
+        now = T0 + dt.timedelta(minutes=10)
+        late = lambda: now + dt.timedelta(seconds=50)
+        res = svc.run_cycle(store, scenes_until(now), lambda k: [], ScriptedPolicy("alert", 12), tx, now, clock=late)
+        self.assertEqual(res, "deadline")
+        self.assertEqual(tx.sent, [])
+        self.assertEqual(store.load()[1], 0, "no guardó nada")
+
+    def test_deadline_stops_sending_midway_and_next_cycle_recovers(self):
+        st, tx = svc.new_state(), Recorder()
+        now = T0 + dt.timedelta(minutes=10)
+        svc.evaluate_cycle(st, scenes_until(now), lambda k: [], ScriptedPolicy("alert", 12), now)
+        svc.deliver(st, tx, now, deadline=now + svc.CYCLE_DEADLINE, clock=lambda: now + dt.timedelta(seconds=46))
+        self.assertEqual(tx.sent, [])
+        self.assertTrue(st["outbox"][0]["pending_send"])
+        nxt = now + dt.timedelta(minutes=1)
+        run(st, ScriptedPolicy("alert", 12), tx, nxt)
+        self.assertEqual(len(tx.sent), 1)
+
+    def test_owner_with_expired_lease_cannot_save(self):
+        store = svc.MemoryStore()
+        now = T0 + dt.timedelta(minutes=10)
+        self.assertTrue(store.acquire("A", now, svc.LEASE_TTL))
+        state, version = store.load()
+        after = now + dt.timedelta(seconds=56)
+        self.assertTrue(store.acquire("B", after, svc.LEASE_TTL))  # A sigue vivo pero venció
+        with self.assertRaises(svc.Conflict):
+            store.save(state, version, "A", after)
+
+    def test_deadline_below_lease_ttl(self):
+        self.assertLess(svc.CYCLE_DEADLINE, svc.LEASE_TTL)
+
+
 POLICY = ROOT / "scripts" / "lightning_alert_policy.py"
 
 

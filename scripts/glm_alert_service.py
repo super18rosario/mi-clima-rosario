@@ -286,7 +286,7 @@ def expire_old(state, now):
             _log(state, now, "rearmed_after_expiry", id=m["id"])
 
 
-def deliver(state, transport, now):
+def deliver(state, transport, now, deadline=None, clock=None):
     """Entrega al menos una vez: transport(message) -> None si el proveedor aceptó.
 
     message["id"] es estable entre reintentos y reenvíos: el transporte real debe
@@ -327,6 +327,11 @@ def deliver(state, transport, now):
             km = risk.get("km")
             m["text"] = "Recordatorio: " + TEXT[m["level"]].format(
                 km="?" if km is None else f"{km:.0f}", hhmm=_hhmm(parse_utc(risk["at"])), since=None)
+        if deadline is not None and (clock or (lambda: now))() >= deadline:
+            # Límite duro del ciclo (antes de que venza el lease): lo pendiente queda
+            # para el ciclo siguiente, que lo revalidará.
+            _log(state, now, "deadline_reached", id=m["id"])
+            break
         m["attempts"] += 1
         try:
             transport(m)
@@ -421,17 +426,22 @@ class MemoryStore:
     def load(self):
         return json.loads(self.state), self.version
 
-    def save(self, state, version):
+    def save(self, state, version, owner=None, at=None):
+        """CAS por versión y, si se da owner, fencing: solo guarda quien todavía tiene
+        el lease vigente en `at`. Un dueño cuyo lease venció no puede pisar a otro."""
         if version != self.version:
             raise Conflict(f"versión {version} != {self.version}")
+        if owner is not None and not (self.lease and self.lease[0] == owner and self.lease[1] > at):
+            raise Conflict("lease perdido (fencing)")
         self.state, self.version = json.dumps(state), self.version + 1
         return self.version
 
 
 LEASE_TTL = dt.timedelta(seconds=55)
+CYCLE_DEADLINE = dt.timedelta(seconds=45)  # límite duro < LEASE_TTL (timeouts de red incluidos)
 
 
-def run_cycle(store, items, fetch, policy, transport, now, cycle_id=None, owner=None):
+def run_cycle(store, items, fetch, policy, transport, now, cycle_id=None, owner=None, clock=None):
     """Un ciclo idempotente ante invocaciones repetidas (el planificador entrega al menos
     una vez). Orden: evaluar → guardar con CAS → enviar → guardar con CAS.
     - Misma invocación repetida (mismo cycle_id): se omite sin enviar nada.
@@ -448,7 +458,8 @@ def run_cycle(store, items, fetch, policy, transport, now, cycle_id=None, owner=
     if not store.acquire(owner, now, LEASE_TTL):
         return "busy"
     try:
-        result = _locked_cycle(store, items, fetch, policy, transport, now, cycle_id)
+        result = _locked_cycle(store, items, fetch, policy, transport, now, cycle_id, owner,
+                               clock or (lambda: now))
     except Exception:
         store.release(owner)  # error controlado: se libera y se informa
         raise
@@ -457,7 +468,8 @@ def run_cycle(store, items, fetch, policy, transport, now, cycle_id=None, owner=
     return result
 
 
-def _locked_cycle(store, items, fetch, policy, transport, now, cycle_id):
+def _locked_cycle(store, items, fetch, policy, transport, now, cycle_id, owner, clock):
+    deadline = now + CYCLE_DEADLINE
     state, version = store.load()
     done = state.setdefault("cycles_done", [])
     if cycle_id in done:
@@ -465,9 +477,12 @@ def _locked_cycle(store, items, fetch, policy, transport, now, cycle_id):
     evaluate_cycle(state, items, fetch, policy, now)
     done.append(cycle_id)
     del done[:-240]
-    version = store.save(state, version)
-    deliver(state, transport, now)
-    store.save(state, version)
+    if clock() >= deadline:
+        return "deadline"  # evaluación demasiado lenta: no se guarda ni se envía
+    version = store.save(state, version, owner, clock())
+    # La vigencia de cada aviso se revalida dentro de deliver, justo antes de enviarlo.
+    deliver(state, transport, now, deadline, clock)
+    store.save(state, version, owner, clock())
     return "ok"
 
 

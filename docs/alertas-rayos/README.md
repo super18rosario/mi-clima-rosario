@@ -186,7 +186,7 @@ Los resultados están en `incidente-2026-12-19/simulacion_60s.json` y `simulacio
 
 ## 6. Pruebas sandbox (`tests/test_glm_alert_service.py`)
 
-**58 pruebas, sin red ni secretos:**
+**62 pruebas, sin red ni secretos:**
 - deduplicación y huecos;
 - demora del proveedor fuera de tolerancia;
 - reintento de escenas;
@@ -222,7 +222,9 @@ Los resultados están en `incidente-2026-12-19/simulacion_60s.json` y `simulacio
 - **El *lease* cubre todo el ciclo:** cargar, evaluar, guardar, enviar y guardar. Cada invocación tiene un dueño único, y otra del mismo minuto o del siguiente recibe «busy».
 - Tras una caída dura después del primer guardado, el lease vence (55 s) y el ciclo siguiente reintenta con el mismo id.
 
-**Suite completa del repo:** 259 pruebas OK, con 1 omitida en esta rama sin el PR #11. Junto con los archivos del PR #11 (`238feff`): 278 OK.
+**Sexta revisión (4 pruebas):** límite duro de ciclo de 45 s (< TTL de 55 s), que no guarda ni envía si se supera; fencing en cada guardado, de modo que un dueño con el lease vencido recibe `Conflict`.
+
+**Suite completa del repo:** 263 pruebas OK, con 1 omitida en esta rama sin el PR #11. Junto con los archivos del PR #11 (`238feff`): 282 OK.
 
 ## 7. Reproducir
 

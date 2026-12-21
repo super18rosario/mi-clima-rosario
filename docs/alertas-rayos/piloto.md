@@ -42,7 +42,10 @@ NOAA S3 (GLM, cada 20 s) ──► ejecutor cada 1 min ──► política #11 �
 | **Dependencias** | `netCDF4` o `h5py` empaquetados en una capa de Lambda | Python 3 + `netCDF4` |
 
 **Invocaciones repetidas:** el planificador entrega al menos una vez, así que `run_cycle` es idempotente:
-- **lease exclusivo durante todo el ciclo**, con dueño único por invocación y vencimiento de 55 s. En el adaptador real: un ítem DynamoDB con escritura condicional «libre o vencido», o un consumidor único;
+- **lease exclusivo durante todo el ciclo**, con dueño único por invocación y vencimiento de 55 s. Un lease vence aunque su dueño siga vivo, por eso:
+  - **límite duro de 45 s** por ciclo, menor que el TTL, con timeouts de red incluidos: si se supera, no se guarda ni se envía, y lo pendiente pasa al ciclo siguiente;
+  - **fencing:** cada guardado exige que el lease siga siendo del dueño en ese instante (`save(..., owner, at)`); un dueño vencido no puede pisar a otro;
+  - en Lambda, el *timeout* de la función debe ser ≤45 s. En el adaptador real: un ítem DynamoDB con escritura condicional «libre o vencido», o un consumidor único;
 - id de ciclo por minuto y un registro de ciclos hechos: la repetición se omite;
 - compare-and-swap antes de enviar: ante un conflicto se aborta sin enviar;
 - el id del mensaje es estable y sirve como clave de idempotencia del proveedor;
@@ -94,7 +97,7 @@ Recomendación: **ntfy en el piloto**, sin tocar el sitio. Web Push puede venir 
 
 ### 6. Lo que ya está listo y probado (sandbox)
 
-- `scripts/glm_alert_service.py`, con 58 pruebas:
+- `scripts/glm_alert_service.py`, con 62 pruebas:
   - ingesta y cobertura;
   - episodios y reescalado tras alejamiento;
   - riesgo actual separado del rango avisado;
@@ -103,7 +106,8 @@ Recomendación: **ntfy en el piloto**, sin tocar el sitio. Web Push puede venir 
   - recordatorios reformulados;
   - recepción ≠ ack;
   - ciclo idempotente con lease y compare-and-swap;
-  - pruebas de intercalación y de caída tras el primer guardado.
+  - pruebas de intercalación y de caída tras el primer guardado;
+  - límite de 45 s y fencing.
 - La política del PR #11 (`238feff`), formato v2.
 - **Reproducciones con datos NOAA reales:** las dos tormentas reconstruidas coinciden exactamente con lo que publicó producción.
 - **Falta para el piloto:**
