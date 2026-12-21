@@ -497,7 +497,8 @@ class RegressionChatGPTAudit4(unittest.TestCase):
         run(st, ScriptedPolicy("immediate", 4), tx, t, autoack=False)
         run(st, ScriptedPolicy(), tx, t + dt.timedelta(minutes=6), autoack=False)
         self.assertEqual(len(tx.sent), 1)
-        self.assertEqual(st["outbox"][0]["expired"], "no_current_risk")
+        # Desde la quinta auditoría: no se anula (sigue cubriendo el peligro), se pospone.
+        self.assertIsNone(st["outbox"][0]["expired"])
 
     def test_resend_without_recent_evidence_is_dropped(self):
         st, tx = svc.new_state(), Recorder()
@@ -566,6 +567,98 @@ class RegressionChatGPTAudit4(unittest.TestCase):
         with self.assertRaises(svc.Conflict):
             store.save(stale_state, stale_version)
         self.assertEqual(len(tx.sent), 1)
+
+
+
+class Crash(BaseException):
+    """Caída dura del proceso (no la captura el manejo de errores normal)."""
+
+
+class RegressionChatGPTAudit5(unittest.TestCase):
+    """Quinta auditoría de ChatGPT sobre cfff3c5 (Issue #4)."""
+
+    def test_returning_danger_after_risk_dropped_is_notified(self):
+        # Reproducción: inmediata t0 con proveedor caído, alerta t+1 (risk_dropped),
+        # inmediata t+2..t+45 con el transporte recuperado.
+        st, tx = svc.new_state(), Recorder(fail_times=10**6)
+        t = T0 + dt.timedelta(minutes=10)
+        run(st, ScriptedPolicy("immediate", 4), tx, t)
+        run(st, ScriptedPolicy("alert", 20), tx, t + dt.timedelta(minutes=1))
+        self.assertEqual(st["outbox"][0]["expired"], "risk_dropped")
+        tx.fail_times = 0
+        for m in range(2, 46):
+            run(st, ScriptedPolicy("immediate", 4), tx, t + dt.timedelta(minutes=m))
+        self.assertEqual([x.split("-level-")[1] for x in tx.sent], ["immediate"])
+        self.assertTrue(tx.sent[0].startswith(svc.iso(t + dt.timedelta(minutes=2))))
+
+    def test_accepted_unacked_alert_survives_dip_and_reminds_when_danger_returns(self):
+        st, tx = svc.new_state(), Recorder()
+        t = T0 + dt.timedelta(minutes=10)
+        run(st, ScriptedPolicy("immediate", 4), tx, t, autoack=False)
+        run(st, ScriptedPolicy("alert", 20), tx, t + dt.timedelta(minutes=1), autoack=False)
+        for m in range(2, 46):
+            run(st, ScriptedPolicy("immediate", 4), tx, t + dt.timedelta(minutes=m), autoack=False)
+        self.assertNotEqual(st["outbox"][0]["expired"], "no_current_risk", "la baja breve no lo anula")
+        after_dip = tx.sent[1:]
+        self.assertGreaterEqual(len(after_dip), 2, "recordatorios y aviso fresco tras 30 min")
+        self.assertLessEqual(len(after_dip), 5, "sin ráfaga de avisos")
+
+    def test_flapping_risk_does_not_storm(self):
+        st, tx = svc.new_state(), Recorder()
+        t = T0 + dt.timedelta(minutes=10)
+        for m in range(0, 30):
+            lvl = ("immediate", 4) if m % 2 == 0 else ("alert", 20)
+            run(st, ScriptedPolicy(*lvl), tx, t + dt.timedelta(minutes=m), autoack=False)
+        self.assertLessEqual(len(tx.sent), 1 + svc.MAX_RESENDS)
+
+    def test_flapping_with_ack_sends_once(self):
+        st, tx = svc.new_state(), Recorder()
+        t = T0 + dt.timedelta(minutes=10)
+        for m in range(0, 30):
+            lvl = ("immediate", 4) if m % 2 == 0 else ("alert", 20)
+            run(st, ScriptedPolicy(*lvl), tx, t + dt.timedelta(minutes=m))
+        self.assertEqual(len(tx.sent), 1)
+
+    def test_next_minute_cannot_interleave_while_lease_held(self):
+        store, tx = svc.MemoryStore(), Recorder()
+        now = T0 + dt.timedelta(minutes=10)
+        self.assertTrue(store.acquire("ejecucion-lenta", now, svc.LEASE_TTL))
+        later = now + dt.timedelta(seconds=40)
+        res = svc.run_cycle(store, scenes_until(later), lambda k: [], ScriptedPolicy("immediate", 3), tx, later)
+        self.assertEqual(res, "busy")
+        self.assertEqual(tx.sent, [])
+
+    def test_same_minute_duplicate_invocations_are_mutually_excluded(self):
+        store, tx = svc.MemoryStore(), Recorder()
+        now = T0 + dt.timedelta(minutes=10)
+        order = []
+
+        def slow_transport(message):
+            # Mientras la primera invocación envía, llega una duplicada del mismo minuto.
+            order.append(svc.run_cycle(store, scenes_until(now), lambda k: [],
+                                       ScriptedPolicy("alert", 12), Recorder(), now))
+            tx(message)
+        svc.run_cycle(store, scenes_until(now), lambda k: [], ScriptedPolicy("alert", 12), slow_transport, now)
+        self.assertEqual(order, ["busy"])
+        self.assertEqual(len(tx.sent), 1)
+
+    def test_crash_after_first_cas_resumes_after_lease_with_same_id(self):
+        store, tx = svc.MemoryStore(), Recorder()
+        now = T0 + dt.timedelta(minutes=10)
+
+        def crashing(message):
+            tx(message)  # el proveedor aceptó...
+            raise Crash()  # ...y el proceso murió antes del segundo guardado
+        with self.assertRaises(Crash):
+            svc.run_cycle(store, scenes_until(now), lambda k: [], ScriptedPolicy("alert", 12), crashing, now)
+        soon = now + dt.timedelta(seconds=30)
+        self.assertEqual(svc.run_cycle(store, scenes_until(soon), lambda k: [],
+                                       ScriptedPolicy("alert", 12), tx, soon, cycle_id="x1"), "busy")
+        later = now + dt.timedelta(seconds=60)
+        self.assertEqual(svc.run_cycle(store, scenes_until(later), lambda k: [],
+                                       ScriptedPolicy("alert", 12), tx, later), "ok")
+        self.assertEqual(len(tx.sent), 2)
+        self.assertEqual(tx.sent[0], tx.sent[1], "repetición con el mismo id: deduplicable")
 
 
 POLICY = ROOT / "scripts" / "lightning_alert_policy.py"

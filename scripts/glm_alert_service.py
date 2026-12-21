@@ -23,6 +23,7 @@ import datetime as dt
 import json
 import pathlib
 import sys
+import uuid
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 from glm_incident_replay import find_gaps, iso, parse_utc, scene_bounds  # noqa: E402
@@ -159,6 +160,27 @@ def _enqueue(state, now, kind, level, km=None):
     _log(state, now, "enqueued", id=msg_id)
 
 
+def _covered(state, rank):
+    """¿Hay un aviso de nivel >= rank, de este episodio, todavía vigente (pendiente,
+    aceptado dentro de su vigencia, o confirmado)? Un ascenso por encima del rango
+    avisado se notifica aparte (rank > notified_rank)."""
+    epoch = state["episode"].get("epoch")
+    for m in state["outbox"]:
+        if m["kind"] != "level" or RANK[m["level"]] < rank:
+            continue
+        if epoch and m["created"] < epoch:
+            continue
+        if m["acked"] or not m.get("expired"):
+            return True
+    return False
+
+
+def _risk_supports(state, rank, now):
+    risk = state["episode"].get("risk") or {}
+    return (risk.get("rank") is not None and risk.get("at") is not None
+            and now - parse_utc(risk["at"]) <= RISK_FRESH and risk["rank"] >= rank)
+
+
 def decide(state, result, now):
     """Separa calidad de cobertura (degradado) de nivel de peligro."""
     ep = state["episode"]
@@ -202,8 +224,12 @@ def decide(state, result, now):
         ep["lower_since"], ep["lower_max"] = None, None
     if rank >= 1:
         ep["quiet_since"] = None
-        if not ep["active"] or rank > ep["notified_rank"]:
-            ep["active"], ep["notified_rank"] = True, rank
+        if not ep["active"]:
+            ep["epoch"] = iso(now)
+        # Se avisa si sube el nivel, o si NO hay ningún aviso vigente que cubra este
+        # peligro (anulado por risk_dropped, vencido, etc.): el rango avisado solo no basta.
+        if not ep["active"] or rank > ep["notified_rank"] or not _covered(state, rank):
+            ep["active"], ep["notified_rank"] = True, max(rank, ep["notified_rank"] if ep["active"] else rank)
             ep["lower_since"], ep["lower_max"] = None, None
             _enqueue(state, now, "level", level, result.get("closest_km"))
         return
@@ -229,11 +255,9 @@ def _invalid_reason(state, m, now):
         risk = ep.get("risk") or {}
         fresh = (risk.get("rank") is not None and risk.get("at")
                  and now - parse_utc(risk["at"]) <= RISK_FRESH)
-        if m["accepted"]:
-            # Reenvío: solo si la evidencia ACTUAL sostiene ese nivel.
-            if not fresh or risk["rank"] < RANK[m["level"]]:
-                return "no_current_risk"
-        elif fresh and risk["rank"] < RANK[m["level"]]:
+        # Un aviso ya aceptado NO se anula porque el riesgo baje un momento: sigue
+        # cubriendo el peligro (evita avisos en ráfaga); solo se pospone su recordatorio.
+        if not m["accepted"] and fresh and risk["rank"] < RANK[m["level"]]:
             # Primer envío demorado: el riesgo actual ya es menor. Sin datos recientes
             # se envía igual: el texto lleva la hora de la detección.
             return "risk_dropped"
@@ -274,6 +298,12 @@ def deliver(state, transport, now):
     expire_old(state, now)
     for m in state["outbox"]:
         if m.get("expired") or m["acked"]:
+            continue
+        if m["kind"] == "level" and m["accepted"] and not _risk_supports(state, RANK[m["level"]], now):
+            # Recordatorio solo con evidencia actual del mismo peligro; si no, se pospone.
+            if m["pending_send"]:
+                m["pending_send"] = False
+                _log(state, now, "reminder_postponed", id=m["id"])
             continue
         if not m["pending_send"]:
             # Aceptado por el proveedor sin confirmación del dispositivo: recordatorio.
@@ -374,6 +404,19 @@ class MemoryStore:
 
     def __init__(self, state=None):
         self.state, self.version = json.dumps(state or new_state()), 0
+        self.lease = None  # (dueño, vence)
+
+    def acquire(self, owner, now, ttl):
+        """Exclusión mutua con vencimiento (lease). En el piloto: ítem DynamoDB con
+        escritura condicional «libre o vencido», o un consumidor único."""
+        if self.lease and self.lease[0] != owner and self.lease[1] > now:
+            return False
+        self.lease = (owner, now + ttl)
+        return True
+
+    def release(self, owner):
+        if self.lease and self.lease[0] == owner:
+            self.lease = None
 
     def load(self):
         return json.loads(self.state), self.version
@@ -385,7 +428,10 @@ class MemoryStore:
         return self.version
 
 
-def run_cycle(store, items, fetch, policy, transport, now, cycle_id=None):
+LEASE_TTL = dt.timedelta(seconds=55)
+
+
+def run_cycle(store, items, fetch, policy, transport, now, cycle_id=None, owner=None):
     """Un ciclo idempotente ante invocaciones repetidas (el planificador entrega al menos
     una vez). Orden: evaluar → guardar con CAS → enviar → guardar con CAS.
     - Misma invocación repetida (mismo cycle_id): se omite sin enviar nada.
@@ -394,6 +440,24 @@ def run_cycle(store, items, fetch, policy, transport, now, cycle_id=None):
       idempotencia del proveedor); se registra como limitación conocida.
     """
     cycle_id = cycle_id or iso(now.replace(second=0, microsecond=0))
+    owner = owner or f"{cycle_id}-{uuid.uuid4().hex}"  # único por invocación
+    # El lease cubre TODA la ventana cargar → evaluar → guardar → enviar → guardar:
+    # una ejecución del minuto siguiente no puede intercalarse y enviar avisos viejos.
+    # Si el proceso cae a mitad, el lease vence (55 s) y el siguiente ciclo retoma;
+    # lo no marcado como aceptado se reintenta con el mismo id (idempotencia).
+    if not store.acquire(owner, now, LEASE_TTL):
+        return "busy"
+    try:
+        result = _locked_cycle(store, items, fetch, policy, transport, now, cycle_id)
+    except Exception:
+        store.release(owner)  # error controlado: se libera y se informa
+        raise
+    # Una caída dura (proceso muerto, BaseException) no llega aquí: el lease vence solo.
+    store.release(owner)
+    return result
+
+
+def _locked_cycle(store, items, fetch, policy, transport, now, cycle_id):
     state, version = store.load()
     done = state.setdefault("cycles_done", [])
     if cycle_id in done:

@@ -186,7 +186,7 @@ Los resultados están en `incidente-2026-12-19/simulacion_60s.json` y `simulacio
 
 ## 6. Pruebas sandbox (`tests/test_glm_alert_service.py`)
 
-**51 pruebas, sin red ni secretos:**
+**58 pruebas, sin red ni secretos:**
 - deduplicación y huecos;
 - demora del proveedor fuera de tolerancia;
 - reintento de escenas;
@@ -216,7 +216,13 @@ Los resultados están en `incidente-2026-12-19/simulacion_60s.json` y `simulacio
 - Una invocación repetida en el mismo minuto no envía nada.
 - Ante un compare-and-swap fallido, se aborta antes de enviar.
 
-**Suite completa del repo:** 252 pruebas OK, con 1 omitida en esta rama sin el PR #11. Junto con los archivos del PR #11 (`238feff`): 271 OK.
+**Quinta auditoría de ChatGPT (7 regresiones; con `cfff3c5` fallan 5, y las 2 de ráfaga son salvaguardas):**
+- **Se avisa por cobertura, no solo por rango.** Se avisa si sube el nivel **o** si no queda ningún aviso vigente del episodio que cubra el peligro actual: uno anulado por `risk_dropped` o vencido no cubre.
+- **Un aviso ya aceptado no se anula** porque el riesgo baje un momento: sigue cubriendo el peligro y solo se **pospone** su recordatorio hasta que haya evidencia actual. Así, un riesgo que oscila entre alerta e inmediata no genera ráfagas: 1 envío con ack, como máximo 3 sin ack en 30 min.
+- **El *lease* cubre todo el ciclo:** cargar, evaluar, guardar, enviar y guardar. Cada invocación tiene un dueño único, y otra del mismo minuto o del siguiente recibe «busy».
+- Tras una caída dura después del primer guardado, el lease vence (55 s) y el ciclo siguiente reintenta con el mismo id.
+
+**Suite completa del repo:** 259 pruebas OK, con 1 omitida en esta rama sin el PR #11. Junto con los archivos del PR #11 (`238feff`): 278 OK.
 
 ## 7. Reproducir
 

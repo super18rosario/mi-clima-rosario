@@ -73,6 +73,26 @@
       "text": "Recordatorio: ALERTA: rayos a 23 km de Rosario (19:08). Buscá refugio."
     },
     {
+      "id": "2026-12-19T22:03:00Z-level-alert",
+      "at": "2026-12-19T22:14:00Z",
+      "text": "Recordatorio: ALERTA: rayos a 20 km de Rosario (19:14). Buscá refugio."
+    },
+    {
+      "id": "2026-12-19T22:34:00Z-level-alert",
+      "at": "2026-12-19T22:34:00Z",
+      "text": "ALERTA: rayos a 14 km de Rosario (19:34). Buscá refugio."
+    },
+    {
+      "id": "2026-12-19T22:34:00Z-level-alert",
+      "at": "2026-12-19T22:39:00Z",
+      "text": "Recordatorio: ALERTA: rayos a 11 km de Rosario (19:39). Buscá refugio."
+    },
+    {
+      "id": "2026-12-19T22:34:00Z-level-alert",
+      "at": "2026-12-19T22:44:00Z",
+      "text": "Recordatorio: ALERTA: rayos a 13 km de Rosario (19:44). Buscá refugio."
+    },
+    {
       "id": "2026-12-19T23:01:00Z-level-immediate",
       "at": "2026-12-19T23:01:00Z",
       "text": "ALERTA INMEDIATA: rayos a 10 km de Rosario (20:01). Refugiate ya."
@@ -97,6 +117,12 @@
   ],
   "log_tail": [
     {
+      "at": "2026-12-19T23:01:00Z",
+      "event": "delivered_to_provider",
+      "id": "2026-12-19T23:01:00Z-level-immediate",
+      "attempt": 1
+    },
+    {
       "at": "2026-12-19T23:06:00Z",
       "event": "resend_no_ack",
       "id": "2026-12-19T23:01:00Z-level-immediate",
@@ -119,12 +145,6 @@
       "event": "delivered_to_provider",
       "id": "2026-12-19T23:01:00Z-level-immediate",
       "attempt": 3
-    },
-    {
-      "at": "2026-12-19T23:14:00Z",
-      "event": "invalidated",
-      "id": "2026-12-19T23:01:00Z-level-immediate",
-      "reason": "no_current_risk"
     }
   ]
 }

@@ -42,6 +42,7 @@ NOAA S3 (GLM, cada 20 s) ──► ejecutor cada 1 min ──► política #11 �
 | **Dependencias** | `netCDF4` o `h5py` empaquetados en una capa de Lambda | Python 3 + `netCDF4` |
 
 **Invocaciones repetidas:** el planificador entrega al menos una vez, así que `run_cycle` es idempotente:
+- **lease exclusivo durante todo el ciclo**, con dueño único por invocación y vencimiento de 55 s. En el adaptador real: un ítem DynamoDB con escritura condicional «libre o vencido», o un consumidor único;
 - id de ciclo por minuto y un registro de ciclos hechos: la repetición se omite;
 - compare-and-swap antes de enviar: ante un conflicto se aborta sin enviar;
 - el id del mensaje es estable y sirve como clave de idempotencia del proveedor;
@@ -93,7 +94,7 @@ Recomendación: **ntfy en el piloto**, sin tocar el sitio. Web Push puede venir 
 
 ### 6. Lo que ya está listo y probado (sandbox)
 
-- `scripts/glm_alert_service.py`, con 51 pruebas:
+- `scripts/glm_alert_service.py`, con 58 pruebas:
   - ingesta y cobertura;
   - episodios y reescalado tras alejamiento;
   - riesgo actual separado del rango avisado;
@@ -101,7 +102,8 @@ Recomendación: **ntfy en el piloto**, sin tocar el sitio. Web Push puede venir 
   - entrega, reintentos y vencimiento;
   - recordatorios reformulados;
   - recepción ≠ ack;
-  - ciclo idempotente con compare-and-swap.
+  - ciclo idempotente con lease y compare-and-swap;
+  - pruebas de intercalación y de caída tras el primer guardado.
 - La política del PR #11 (`238feff`), formato v2.
 - **Reproducciones con datos NOAA reales:** las dos tormentas reconstruidas coinciden exactamente con lo que publicó producción.
 - **Falta para el piloto:**
