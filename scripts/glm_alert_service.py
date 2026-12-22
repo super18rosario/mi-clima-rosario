@@ -45,9 +45,10 @@ MAX_RESENDS = 2
 EXPIRE_AFTER = dt.timedelta(minutes=30)   # un aviso no entregado no se envía como actual
 RANK = {"no_detection_within_50km": 0, "prealert": 1, "alert": 2, "immediate": 3}
 TEXT = {
-    "prealert": "Prealerta: rayos detectados por satélite a {km} km de Rosario ({hhmm}).",
-    "alert": "ALERTA: rayos a {km} km de Rosario ({hhmm}). Buscá refugio.",
-    "immediate": "ALERTA INMEDIATA: rayos a {km} km de Rosario ({hhmm}). Refugiate ya.",
+    # GLM detecta actividad eléctrica total: nunca decir «rayo a tierra».
+    "prealert": "Prealerta: actividad eléctrica detectada por satélite a {km} km de Rosario ({hhmm}).",
+    "alert": "ALERTA: actividad eléctrica a {km} km de Rosario ({hhmm}). Buscá refugio.",
+    "immediate": "ALERTA INMEDIATA: actividad eléctrica a {km} km de Rosario ({hhmm}). Refugiate ya.",
     "degraded": "Servicio de rayos degradado desde {since}: cobertura satelital incompleta o "
                 "sin datos. Esto NO significa que no haya peligro.",
     "closed": "Sin detecciones a 50 km durante 20 min con cobertura completa. "

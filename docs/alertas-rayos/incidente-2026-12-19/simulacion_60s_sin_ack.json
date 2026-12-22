@@ -5,107 +5,107 @@
     {
       "id": "2026-12-19T20:17:00Z-level-prealert",
       "at": "2026-12-19T20:17:00Z",
-      "text": "Prealerta: rayos detectados por satélite a 49 km de Rosario (17:17)."
+      "text": "Prealerta: actividad eléctrica detectada por satélite a 49 km de Rosario (17:17)."
     },
     {
       "id": "2026-12-19T20:17:00Z-level-prealert",
       "at": "2026-12-19T20:22:00Z",
-      "text": "Recordatorio: Prealerta: rayos detectados por satélite a 30 km de Rosario (17:22)."
+      "text": "Recordatorio: Prealerta: actividad eléctrica detectada por satélite a 30 km de Rosario (17:22)."
     },
     {
       "id": "2026-12-19T20:17:00Z-level-prealert",
       "at": "2026-12-19T20:27:00Z",
-      "text": "Recordatorio: Prealerta: rayos detectados por satélite a 30 km de Rosario (17:27)."
+      "text": "Recordatorio: Prealerta: actividad eléctrica detectada por satélite a 30 km de Rosario (17:27)."
     },
     {
       "id": "2026-12-19T20:48:00Z-level-prealert",
       "at": "2026-12-19T20:48:00Z",
-      "text": "Prealerta: rayos detectados por satélite a 28 km de Rosario (17:48)."
+      "text": "Prealerta: actividad eléctrica detectada por satélite a 28 km de Rosario (17:48)."
     },
     {
       "id": "2026-12-19T20:48:00Z-level-prealert",
       "at": "2026-12-19T20:53:00Z",
-      "text": "Recordatorio: Prealerta: rayos detectados por satélite a 30 km de Rosario (17:53)."
+      "text": "Recordatorio: Prealerta: actividad eléctrica detectada por satélite a 30 km de Rosario (17:53)."
     },
     {
       "id": "2026-12-19T20:48:00Z-level-prealert",
       "at": "2026-12-19T20:58:00Z",
-      "text": "Recordatorio: Prealerta: rayos detectados por satélite a 30 km de Rosario (17:58)."
+      "text": "Recordatorio: Prealerta: actividad eléctrica detectada por satélite a 30 km de Rosario (17:58)."
     },
     {
       "id": "2026-12-19T21:19:00Z-level-prealert",
       "at": "2026-12-19T21:19:00Z",
-      "text": "Prealerta: rayos detectados por satélite a 32 km de Rosario (18:19)."
+      "text": "Prealerta: actividad eléctrica detectada por satélite a 32 km de Rosario (18:19)."
     },
     {
       "id": "2026-12-19T21:19:00Z-level-prealert",
       "at": "2026-12-19T21:24:00Z",
-      "text": "Recordatorio: Prealerta: rayos detectados por satélite a 32 km de Rosario (18:24)."
+      "text": "Recordatorio: Prealerta: actividad eléctrica detectada por satélite a 32 km de Rosario (18:24)."
     },
     {
       "id": "2026-12-19T21:19:00Z-level-prealert",
       "at": "2026-12-19T21:29:00Z",
-      "text": "Recordatorio: Prealerta: rayos detectados por satélite a 42 km de Rosario (18:29)."
+      "text": "Recordatorio: Prealerta: actividad eléctrica detectada por satélite a 42 km de Rosario (18:29)."
     },
     {
       "id": "2026-12-19T21:50:00Z-level-prealert",
       "at": "2026-12-19T21:50:00Z",
-      "text": "Prealerta: rayos detectados por satélite a 34 km de Rosario (18:50)."
+      "text": "Prealerta: actividad eléctrica detectada por satélite a 34 km de Rosario (18:50)."
     },
     {
       "id": "2026-12-19T21:50:00Z-level-prealert",
       "at": "2026-12-19T21:55:00Z",
-      "text": "Recordatorio: Prealerta: rayos detectados por satélite a 30 km de Rosario (18:55)."
+      "text": "Recordatorio: Prealerta: actividad eléctrica detectada por satélite a 30 km de Rosario (18:55)."
     },
     {
       "id": "2026-12-19T21:50:00Z-level-prealert",
       "at": "2026-12-19T22:00:00Z",
-      "text": "Recordatorio: Prealerta: rayos detectados por satélite a 27 km de Rosario (19:00)."
+      "text": "Recordatorio: Prealerta: actividad eléctrica detectada por satélite a 27 km de Rosario (19:00)."
     },
     {
       "id": "2026-12-19T22:03:00Z-level-alert",
       "at": "2026-12-19T22:03:00Z",
-      "text": "ALERTA: rayos a 24 km de Rosario (19:03). Buscá refugio."
+      "text": "ALERTA: actividad eléctrica a 24 km de Rosario (19:03). Buscá refugio."
     },
     {
       "id": "2026-12-19T22:03:00Z-level-alert",
       "at": "2026-12-19T22:08:00Z",
-      "text": "Recordatorio: ALERTA: rayos a 23 km de Rosario (19:08). Buscá refugio."
+      "text": "Recordatorio: ALERTA: actividad eléctrica a 23 km de Rosario (19:08). Buscá refugio."
     },
     {
       "id": "2026-12-19T22:03:00Z-level-alert",
       "at": "2026-12-19T22:14:00Z",
-      "text": "Recordatorio: ALERTA: rayos a 20 km de Rosario (19:14). Buscá refugio."
+      "text": "Recordatorio: ALERTA: actividad eléctrica a 20 km de Rosario (19:14). Buscá refugio."
     },
     {
       "id": "2026-12-19T22:34:00Z-level-alert",
       "at": "2026-12-19T22:34:00Z",
-      "text": "ALERTA: rayos a 14 km de Rosario (19:34). Buscá refugio."
+      "text": "ALERTA: actividad eléctrica a 14 km de Rosario (19:34). Buscá refugio."
     },
     {
       "id": "2026-12-19T22:34:00Z-level-alert",
       "at": "2026-12-19T22:39:00Z",
-      "text": "Recordatorio: ALERTA: rayos a 11 km de Rosario (19:39). Buscá refugio."
+      "text": "Recordatorio: ALERTA: actividad eléctrica a 11 km de Rosario (19:39). Buscá refugio."
     },
     {
       "id": "2026-12-19T22:34:00Z-level-alert",
       "at": "2026-12-19T22:44:00Z",
-      "text": "Recordatorio: ALERTA: rayos a 13 km de Rosario (19:44). Buscá refugio."
+      "text": "Recordatorio: ALERTA: actividad eléctrica a 13 km de Rosario (19:44). Buscá refugio."
     },
     {
       "id": "2026-12-19T23:01:00Z-level-immediate",
       "at": "2026-12-19T23:01:00Z",
-      "text": "ALERTA INMEDIATA: rayos a 10 km de Rosario (20:01). Refugiate ya."
+      "text": "ALERTA INMEDIATA: actividad eléctrica a 10 km de Rosario (20:01). Refugiate ya."
     },
     {
       "id": "2026-12-19T23:01:00Z-level-immediate",
       "at": "2026-12-19T23:06:00Z",
-      "text": "Recordatorio: ALERTA INMEDIATA: rayos a 8 km de Rosario (20:06). Refugiate ya."
+      "text": "Recordatorio: ALERTA INMEDIATA: actividad eléctrica a 8 km de Rosario (20:06). Refugiate ya."
     },
     {
       "id": "2026-12-19T23:01:00Z-level-immediate",
       "at": "2026-12-19T23:11:00Z",
-      "text": "Recordatorio: ALERTA INMEDIATA: rayos a 7 km de Rosario (20:11). Refugiate ya."
+      "text": "Recordatorio: ALERTA INMEDIATA: actividad eléctrica a 7 km de Rosario (20:11). Refugiate ya."
     }
   ],
   "levels_seen": [
