@@ -9,15 +9,15 @@ Funciona igual en una computadora propia con Linux o en una máquina gratuita en
 | Ciclo por minuto | `scripts/glm_alert_runner.py ciclo` | Lista NOAA, descarga escenas nuevas, evalúa con la política del PR #11 y entrega en simulado. |
 | Estado | `SqliteStore` | SQLite transaccional (`BEGIN IMMEDIATE`) con compare-and-swap y lease con fencing. Un solo consumidor por máquina. |
 | Entrega simulada | `SimulatedTransport` | Deduplica por (id, reenvío), como la clave de idempotencia de un proveedor. Registra también las llamadas repetidas. |
-| Vigía | `scripts/glm_alert_runner.py vigia` | Sale con error si no hubo un ciclo correcto en 3 min. Los errores y los ciclos cortados por tiempo no cuentan. |
+| Vigía | `scripts/glm_alert_runner.py vigia` | Sale con error si no hubo un ciclo completo en 3 min, si la cobertura NOAA del último ciclo es incompleta o si hay avisos pendientes de aceptación simulada. Los duplicados no renuevan el pulso. No certifica recepción real. |
 | Programación | `glm-alerta.timer` / `.service`, `glm-vigia.timer` / `.service` | systemd: ciclo cada minuto y vigía cada 5 min. |
 
-## Límites de tiempo (todos por debajo del lease de 55 s)
+## Presupuestos y límites de tiempo (el proceso debe terminar antes del lease de 55 s)
 
 | Límite | Valor | Tipo |
 |---|---|---|
-| Cada pedido HTTP (listado, descarga) | 10 s | timeout de red |
-| Descargas por ciclo | 25 s | presupuesto: lo que no entra queda como hueco y no gasta intentos; primero lo más reciente |
+| Cada pedido HTTP (listado, descarga) | 10 s | timeout de socket, no límite total de la petición |
+| Descargas por ciclo | 25 s | presupuesto blando para iniciar descargas (incluye el listado); una llamada en curso puede sobrepasarlo. Se registra `prefetch_elapsed` al superar el presupuesto o saltar escenas. Lo omitido queda como hueco sin gastar intentos; primero lo más reciente. |
 | Ciclo | 45 s | cooperativo: no guarda ni envía si se pasó |
 | Proceso | 50 s | **duro**: `signal.alarm`, el sistema mata el proceso aunque una llamada quede colgada |
 | systemd | 52 s | **duro** externo (`TimeoutStartSec`) |
@@ -29,7 +29,7 @@ Si el proceso muere a mitad, el lease vence solo y el ciclo siguiente retoma. Lo
 - **Primer ciclo:** 6,3 s. Pone al día 16 min de escenas.
 - **Siguientes:** 0,3–0,9 s.
 - **Escenas:** 52 legibles de 55. Las 3 restantes tenían más de 15 min y ya no se reintentan.
-- **Vigía:** «FALLA» antes del primer ciclo y «OK» después.
+- **Vigía anterior:** «FALLA» antes del primer ciclo y «OK» después. Esa medición no valida el nuevo vigía de cobertura y entrega.
 
 ## Instalación cuando Sergio lo autorice (referencia, no ejecutar todavía)
 

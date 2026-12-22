@@ -9,16 +9,18 @@ instala, contrata ni activa desde este repositorio. Las piezas:
   misma interfaz que MemoryStore. Se usa con un único consumidor por máquina.
 - run_once: un ciclo por minuto, con reloj real y límites estrictos:
     * cada descarga y cada envío tienen timeout de red (NET_TIMEOUT);
-    * las descargas tienen presupuesto (FETCH_BUDGET); las escenas que no
-      alcanzan se omiten y quedan como hueco, sin gastar intentos;
+    * las descargas tienen presupuesto blando (FETCH_BUDGET), comprobado antes
+      de iniciar cada pedido; las omitidas quedan como hueco, sin gastar intentos;
+      una llamada ya iniciada puede superar ese presupuesto;
     * el ciclo coopera con el límite de 45 s (CYCLE_DEADLINE);
     * main() arma signal.alarm(HARD_LIMIT): a los 50 s el sistema mata el
       proceso aunque una llamada quede colgada. El lease (55 s) vence solo.
 - SimulatedTransport: entrega SIMULADA a un archivo SQLite. Deduplica por
   (id, reenvío), igual que la clave de idempotencia de un proveedor, así que
   repetir tras una caída no duplica el aviso. Nunca envía nada real.
-- check_health: vigía. Falla si el último ciclo correcto es más viejo que
-  MAX_SILENCE. Debe correr de forma independiente, idealmente en otra máquina.
+- check_health: vigía. Distingue ejecución completa, cobertura NOAA y avisos
+  pendientes de aceptación simulada. No certifica recepción en el celular.
+  Debe correr de forma independiente, idealmente en otra máquina.
 
 Uso (sandbox):
   python3 scripts/glm_alert_runner.py ciclo  ESTADO.db SALIDA_SIMULADA.db DIR_POLITICA
@@ -43,7 +45,7 @@ from glm_incident_replay import (BASE, MAX_SCENE_BYTES, hour_prefixes, iso,  # n
 
 UTC = dt.timezone.utc
 NET_TIMEOUT = 10                         # segundos por pedido HTTP
-FETCH_BUDGET = dt.timedelta(seconds=25)  # tope de descargas por ciclo
+FETCH_BUDGET = dt.timedelta(seconds=25)  # presupuesto blando antes de iniciar cada descarga
 LOOKBACK = dt.timedelta(minutes=16)      # escenas a listar: reintentos de 15 min incluidos
 HARD_LIMIT = 50                          # segundos: SIGALRM mata el proceso (< LEASE_TTL 55)
 MAX_SILENCE = dt.timedelta(minutes=3)    # vigía: sin ciclo correcto en 3 min = falla
@@ -109,7 +111,10 @@ class SqliteStore:
 
     def last_ok(self):
         with self._db() as db:
-            row = db.execute("SELECT max(at) FROM runs WHERE outcome IN ('ok', 'duplicate')").fetchone()
+            # Un duplicate puede proceder del primer CAS de un ciclo que murió
+            # antes de entregar/guardar: nunca renueva la salud de ejecución.
+            row = db.execute("SELECT at FROM runs WHERE outcome = 'ok' "
+                             "ORDER BY julianday(at) DESC, rowid DESC LIMIT 1").fetchone()
         return parse_utc(row[0]) if row and row[0] else None
 
 
@@ -184,12 +189,13 @@ def noaa_download(key, opener=urllib.request.urlopen):
 
 
 def prefetch(store, items, download, now, clock):
-    """Descarga fuera del lease, con presupuesto. Devuelve (items_para_el_ciclo, fetch).
+    """Descarga fuera del lease, con presupuesto blando. Devuelve (items, fetch, omitidas).
 
     Solo intenta las escenas que el estado guardado aún no tiene legibles (lectura sin
     lock: es una pista, la ingesta vuelve a comprobar), de la más nueva a la más vieja.
     Las que no entran en el presupuesto se quitan de los items: no gastan intentos y
-    quedan como hueco (sin evidencia negativa).
+    quedan como hueco (sin evidencia negativa). El presupuesto se comprueba antes
+    de cada pedido, no interrumpe una descarga en curso; el límite duro es del proceso.
     """
     state, _ = store.load()
     done = {k for k, r in state["scenes"].items()
@@ -225,8 +231,9 @@ def run_once(store, lister, download, policy, transport, clock=real_clock):
     try:
         items = [(k, a) for k, a in lister(now) if a <= now]
         items, fetch, skipped = prefetch(store, items, download, now, clock)
-        if skipped:
-            detail = f"skipped={skipped}"
+        elapsed = (clock() - now).total_seconds()
+        if skipped or elapsed >= FETCH_BUDGET.total_seconds():
+            detail = f"skipped={skipped}; prefetch_elapsed={elapsed:.1f}s"
         outcome = svc.run_cycle(store, items, fetch, policy, transport, now, clock=clock)
     except Exception as exc:  # noqa: BLE001 - se registra para el vigía y se informa
         outcome, detail = "error", f"{type(exc).__name__}: {str(exc)[:120]}"
@@ -235,14 +242,29 @@ def run_once(store, lister, download, policy, transport, clock=real_clock):
 
 
 def check_health(store, now, max_silence=MAX_SILENCE):
-    """(sano, mensaje). Sano solo si hubo un ciclo correcto en los últimos max_silence."""
+    """(sano, mensaje): ejecución reciente, cobertura y entrega simulada por separado.
+
+    Un OK de ejecución no implica cobertura ni recepción. La cobertura se evalúa
+    en el instante del último ciclo completo, para no exigir escenas del minuto
+    que todavía no tocaba procesar. Un pendiente vigente degrada la salud aunque
+    su próximo intento esté sujeto a backoff.
+    """
     last = store.last_ok()
     if last is None:
         return False, "sin ciclos correctos registrados"
     age = now - last
-    if age > max_silence:
-        return False, f"último ciclo correcto hace {int(age.total_seconds())} s"
-    return True, f"último ciclo correcto hace {int(age.total_seconds())} s"
+    execution_ok = dt.timedelta(0) <= age <= max_silence
+    state, _ = store.load()
+    obs = svc.observe(state, last)
+    coverage_ok = obs["has_data"] and obs["coverage_complete"]
+    pending = sum(1 for m in state["outbox"]
+                  if m.get("pending_send") and not m.get("expired") and not m.get("acked"))
+    delivery_ok = pending == 0
+    msg = (f"ejecución: último ciclo correcto hace {int(age.total_seconds())} s"
+           f" ({'OK' if execution_ok else 'FALLA'}); "
+           f"cobertura NOAA: {'OK' if coverage_ok else 'INCOMPLETA'}; "
+           f"entrega simulada: {pending} pendiente(s); recepción real no verificada")
+    return execution_ok and coverage_ok and delivery_ok, msg
 
 
 def main(argv):

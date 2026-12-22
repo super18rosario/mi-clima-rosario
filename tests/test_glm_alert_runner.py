@@ -154,7 +154,7 @@ class RunOnceTests(Base):
         self.assertTrue(all(r["attempts"] == 1 and r["readable"] for r in attempted.values()))
         self.assertFalse(svc.observe(state, T0)["coverage_complete"])  # quedan como hueco
         retryable = [k for k, _ in scenes(T0) if T0 - svc.scene_bounds(k)[1] <= svc.RETRY_SCENE_FOR]
-        self.assertEqual(self._last_run()[3], f"skipped={len(retryable) - 3}")
+        self.assertEqual(self._last_run()[3], f"skipped={len(retryable) - 3}; prefetch_elapsed=30.0s")
 
     def test_slow_evaluation_hits_deadline_saves_and_sends_nothing(self):
         clock = Clock(T0)
@@ -216,7 +216,8 @@ class WatchdogTests(Base):
         self.assertEqual(run.check_health(self.store, T0), (False, "sin ciclos correctos registrados"))
 
     def test_recent_ok_is_healthy_and_old_ok_is_not(self):
-        self.store.record_run(T0, "ok", 0.5)
+        self.assertEqual(run.run_once(self.store, scenes, lambda k: [], policy,
+                                      self.transport, Clock(T0)), "ok")
         self.assertTrue(run.check_health(self.store, T0 + dt.timedelta(minutes=2))[0])
         self.assertFalse(run.check_health(self.store, T0 + dt.timedelta(minutes=4))[0])
 
@@ -227,10 +228,55 @@ class WatchdogTests(Base):
             self.store.record_run(T0 + dt.timedelta(minutes=i, seconds=30), "deadline", 45)
         self.assertFalse(run.check_health(self.store, T0 + dt.timedelta(minutes=5))[0])
 
+    def test_duplicate_after_first_cas_does_not_refresh_execution(self):
+        state, version = self.store.load()
+        state["cycles_done"] = [svc.iso(T0)]
+        self.store.save(state, version)
+        out = run.run_once(self.store, scenes, lambda k: [], policy,
+                           self.transport, Clock(T0 + dt.timedelta(seconds=56)))
+        self.assertEqual(out, "duplicate")
+        self.assertIsNone(self.store.last_ok())
+        self.assertFalse(run.check_health(self.store, T0 + dt.timedelta(seconds=56))[0])
+
+    def test_duplicate_cannot_extend_previous_success(self):
+        run.run_once(self.store, scenes, lambda k: [], policy, self.transport, Clock(T0))
+        self.store.record_run(T0 + dt.timedelta(minutes=4), "duplicate", 0.1)
+        self.assertEqual(self.store.last_ok(), T0)
+        self.assertFalse(run.check_health(self.store, T0 + dt.timedelta(minutes=4))[0])
+
+    def test_ok_without_data_is_unhealthy(self):
+        self.assertEqual(run.run_once(self.store, lambda n: [], lambda k: [], policy,
+                                      self.transport, Clock(T0)), "ok")
+        healthy, msg = run.check_health(self.store, T0)
+        self.assertFalse(healthy)
+        self.assertIn("cobertura NOAA: INCOMPLETA", msg)
+
+    def test_ok_with_pending_provider_failure_is_unhealthy(self):
+        def failing(message):
+            raise TimeoutError("proveedor desconectado")
+        self.assertEqual(run.run_once(self.store, scenes, flash_in_last_scene(T0), policy,
+                                      failing, Clock(T0)), "ok")
+        healthy, msg = run.check_health(self.store, T0)
+        self.assertFalse(healthy)
+        self.assertIn("cobertura NOAA: OK", msg)
+        self.assertIn("entrega simulada: 1 pendiente", msg)
+
+    def test_no_pending_is_not_confirmation_of_phone_receipt(self):
+        run.run_once(self.store, scenes, flash_in_last_scene(T0), policy,
+                     self.transport, Clock(T0))
+        healthy, msg = run.check_health(self.store, T0)
+        self.assertTrue(healthy)
+        self.assertIn("recepción real no verificada", msg)
+
+    def test_future_run_is_not_healthy(self):
+        run.run_once(self.store, scenes, lambda k: [], policy, self.transport, Clock(T0))
+        self.assertFalse(run.check_health(self.store, T0 - dt.timedelta(seconds=1))[0])
+
     def test_cli_exit_codes(self):
         cmd = [sys.executable, str(ROOT / "scripts" / "glm_alert_runner.py"), "vigia", str(self.db)]
         self.assertEqual(subprocess.run(cmd, capture_output=True).returncode, 1)
-        self.store.record_run(run.real_clock(), "ok", 0.5)
+        now = run.real_clock()
+        run.run_once(self.store, scenes, lambda k: [], policy, self.transport, Clock(now))
         res = subprocess.run(cmd, capture_output=True, text=True)
         self.assertEqual(res.returncode, 0, res.stdout)
 
