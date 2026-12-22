@@ -1,0 +1,15 @@
+# BORRADOR, no instalado. Vigía: falla si no hubo un ciclo correcto en 3 minutos.
+# En la fase de entrega real, su falla debe avisar por un canal independiente.
+[Unit]
+Description=Vigía del piloto de alerta GLM
+
+[Service]
+Type=oneshot
+User=glm-alerta
+WorkingDirectory=/opt/glm-alerta/repo
+ExecStart=/opt/glm-alerta/venv/bin/python3 scripts/glm_alert_runner.py vigia /opt/glm-alerta/estado.db
+TimeoutStartSec=20
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadOnlyPaths=/opt/glm-alerta

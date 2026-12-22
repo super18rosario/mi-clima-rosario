@@ -1,0 +1,20 @@
+# BORRADOR, no instalado. Un ciclo del piloto: SIMULADO, no envía avisos reales.
+# Reemplazar /opt/glm-alerta por la carpeta elegida al instalar.
+[Unit]
+Description=Piloto de alerta GLM: un ciclo (simulado)
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=glm-alerta
+WorkingDirectory=/opt/glm-alerta/repo
+ExecStart=/opt/glm-alerta/venv/bin/python3 scripts/glm_alert_runner.py ciclo /opt/glm-alerta/estado.db /opt/glm-alerta/salida_simulada.db /opt/glm-alerta/politica
+# Límite duro externo, además del SIGALRM interno (50 s) y por debajo del lease (55 s).
+TimeoutStartSec=52
+KillMode=control-group
+Nice=10
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=/opt/glm-alerta
+PrivateTmp=yes

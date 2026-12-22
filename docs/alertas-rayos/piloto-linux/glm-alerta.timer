@@ -1,0 +1,12 @@
+# BORRADOR, no instalado. Dispara el ciclo al comienzo de cada minuto.
+[Unit]
+Description=Piloto de alerta GLM cada minuto
+
+[Timer]
+OnCalendar=*-*-* *:*:02
+AccuracySec=1s
+# Tras un apagado no se recuperan ciclos viejos: solo importa el minuto actual.
+Persistent=false
+
+[Install]
+WantedBy=timers.target
