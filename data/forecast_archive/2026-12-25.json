@@ -1,5 +1,5 @@
 {
-  "collected_at_utc": "2026-12-25T18:11:03.962281Z",
+  "collected_at_utc": "2026-12-25T18:46:11.258801Z",
   "collection_local_date": "2026-12-25",
   "coordinates": {
     "latitude": -34.312,
@@ -180,8 +180,8 @@
   "errors": {},
   "evaluation_issue": {
     "in_window": true,
-    "issued_local": "15:11",
-    "minutes_from_reference": 349,
+    "issued_local": "15:46",
+    "minutes_from_reference": 314,
     "reference_local": "21:00",
     "window_local": "15:00-24:00"
   },
@@ -484,7 +484,7 @@
     }
   },
   "location": "Rosario, Colonia, Uruguay",
-  "replaced_capture_utc": "2026-12-25T05:01:15.470444Z",
+  "replaced_capture_utc": "2026-12-25T18:11:03.962281Z",
   "schema": 1,
   "sources": {
     "aifs": {
