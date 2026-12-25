@@ -236,8 +236,8 @@
     ]
   },
   "history_from_utc": "2026-11-21T12:40:36Z",
-  "history_readings": 4764,
-  "history_to_utc": "2026-12-25T05:00:20Z",
+  "history_readings": 4773,
+  "history_to_utc": "2026-12-25T06:30:20Z",
   "issue_local_times": {
     "2026-11-23": {
       "aifs": "08:34",
@@ -437,7 +437,7 @@
       "hourly": {
         "bias_c": -0.86,
         "mae_c": 1.78,
-        "n": 697,
+        "n": 698,
         "rmse_c": 2.3
       },
       "hourly_bias_by_period_c": {
@@ -463,7 +463,7 @@
       "hourly": {
         "bias_c": -1.23,
         "mae_c": 1.88,
-        "n": 673,
+        "n": 674,
         "rmse_c": 2.46
       },
       "hourly_bias_by_period_c": {
@@ -489,8 +489,8 @@
       "hourly": {
         "bias_c": -1.3,
         "mae_c": 1.96,
-        "n": 697,
-        "rmse_c": 2.6
+        "n": 698,
+        "rmse_c": 2.59
       },
       "hourly_bias_by_period_c": {
         "madrugada": -1.13,
@@ -515,7 +515,7 @@
       "hourly": {
         "bias_c": -0.93,
         "mae_c": 1.54,
-        "n": 697,
+        "n": 698,
         "rmse_c": 2.14
       },
       "hourly_bias_by_period_c": {
