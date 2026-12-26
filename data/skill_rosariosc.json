@@ -13,57 +13,57 @@
       "versus": [
         {
           "ci95_c": [
-            -0.491,
-            -0.112
+            -0.493,
+            -0.113
           ],
-          "mean_diff_c": -0.307,
+          "mean_diff_c": -0.308,
           "rival": "ecmwf"
         },
         {
           "ci95_c": [
-            -0.719,
-            -0.061
+            -0.717,
+            -0.06
           ],
-          "mean_diff_c": -0.386,
+          "mean_diff_c": -0.384,
           "rival": "gfs"
         }
       ]
     },
     {
       "best": "gfs",
-      "common_days": 30,
+      "common_days": 31,
       "mae_c": {
-        "ecmwf": 3.12,
-        "gfs": 1.74,
-        "icon": 2.48
+        "ecmwf": 3.06,
+        "gfs": 1.73,
+        "icon": 2.4
       },
       "metric": "tmax",
       "ranking_supported": false,
       "versus": [
         {
           "ci95_c": [
-            -2.013,
-            -0.663
+            -1.965,
+            -0.61
           ],
-          "mean_diff_c": -1.383,
+          "mean_diff_c": -1.335,
           "rival": "ecmwf"
         },
         {
           "ci95_c": [
-            -1.427,
-            0.0
+            -1.377,
+            0.052
           ],
-          "mean_diff_c": -0.737,
+          "mean_diff_c": -0.671,
           "rival": "icon"
         }
       ]
     },
     {
       "best": "icon",
-      "common_days": 30,
+      "common_days": 31,
       "mae_c": {
-        "ecmwf": 0.9,
-        "gfs": 1.86,
+        "ecmwf": 0.92,
+        "gfs": 1.85,
         "icon": 0.81
       },
       "metric": "tmin",
@@ -71,18 +71,18 @@
       "versus": [
         {
           "ci95_c": [
-            -0.34,
-            0.163
+            -0.371,
+            0.148
           ],
-          "mean_diff_c": -0.09,
+          "mean_diff_c": -0.113,
           "rival": "ecmwf"
         },
         {
           "ci95_c": [
-            -1.51,
-            -0.607
+            -1.497,
+            -0.584
           ],
-          "mean_diff_c": -1.05,
+          "mean_diff_c": -1.035,
           "rival": "gfs"
         }
       ]
@@ -241,8 +241,8 @@
     ]
   },
   "history_from_utc": "2026-11-21T12:40:36Z",
-  "history_readings": 4889,
-  "history_to_utc": "2026-12-26T01:09:20Z",
+  "history_readings": 4911,
+  "history_to_utc": "2026-12-26T04:49:20Z",
   "issue_local_times": {
     "2026-11-23": {
       "aifs": "08:34",
@@ -448,33 +448,33 @@
       "hourly": {
         "bias_c": -0.86,
         "mae_c": 1.78,
-        "n": 717,
-        "rmse_c": 2.3
+        "n": 720,
+        "rmse_c": 2.29
       },
       "hourly_bias_by_period_c": {
-        "madrugada": -0.06,
+        "madrugada": -0.07,
         "mañana": -0.57,
         "noche": -0.6,
         "tarde": -2.21
       },
       "tmax": {
-        "bias_c": -2.88,
-        "mae_c": 2.96,
-        "n": 31,
-        "rmse_c": 3.39
+        "bias_c": -2.89,
+        "mae_c": 2.97,
+        "n": 32,
+        "rmse_c": 3.38
       },
       "tmin": {
-        "bias_c": 0.36,
-        "mae_c": 1.06,
-        "n": 31,
-        "rmse_c": 1.27
+        "bias_c": 0.34,
+        "mae_c": 1.03,
+        "n": 32,
+        "rmse_c": 1.25
       }
     },
     "ecmwf": {
       "hourly": {
         "bias_c": -1.21,
-        "mae_c": 1.87,
-        "n": 693,
+        "mae_c": 1.86,
+        "n": 696,
         "rmse_c": 2.44
       },
       "hourly_bias_by_period_c": {
@@ -484,67 +484,67 @@
         "tarde": -2.33
       },
       "tmax": {
-        "bias_c": -2.91,
-        "mae_c": 3.12,
-        "n": 30,
-        "rmse_c": 3.37
+        "bias_c": -2.85,
+        "mae_c": 3.06,
+        "n": 31,
+        "rmse_c": 3.32
       },
       "tmin": {
-        "bias_c": -0.01,
-        "mae_c": 0.9,
-        "n": 30,
-        "rmse_c": 1.05
+        "bias_c": -0.06,
+        "mae_c": 0.92,
+        "n": 31,
+        "rmse_c": 1.07
       }
     },
     "gfs": {
       "hourly": {
-        "bias_c": -1.31,
-        "mae_c": 1.95,
-        "n": 717,
-        "rmse_c": 2.58
+        "bias_c": -1.3,
+        "mae_c": 1.94,
+        "n": 720,
+        "rmse_c": 2.57
       },
       "hourly_bias_by_period_c": {
-        "madrugada": -1.13,
+        "madrugada": -1.11,
         "mañana": -1.27,
-        "noche": -1.54,
+        "noche": -1.53,
         "tarde": -1.29
       },
       "tmax": {
         "bias_c": -1.26,
-        "mae_c": 1.74,
-        "n": 30,
-        "rmse_c": 2.3
+        "mae_c": 1.73,
+        "n": 31,
+        "rmse_c": 2.28
       },
       "tmin": {
         "bias_c": -1.33,
-        "mae_c": 1.86,
-        "n": 30,
-        "rmse_c": 2.15
+        "mae_c": 1.85,
+        "n": 31,
+        "rmse_c": 2.13
       }
     },
     "icon": {
       "hourly": {
-        "bias_c": -0.93,
+        "bias_c": -0.92,
         "mae_c": 1.54,
-        "n": 717,
+        "n": 720,
         "rmse_c": 2.13
       },
       "hourly_bias_by_period_c": {
-        "madrugada": 0.03,
+        "madrugada": 0.05,
         "mañana": -1.08,
-        "noche": -0.61,
+        "noche": -0.6,
         "tarde": -2.07
       },
       "tmax": {
-        "bias_c": -2.45,
-        "mae_c": 2.45,
-        "n": 31,
-        "rmse_c": 3.01
+        "bias_c": -2.37,
+        "mae_c": 2.37,
+        "n": 32,
+        "rmse_c": 2.96
       },
       "tmin": {
-        "bias_c": 0.16,
+        "bias_c": 0.13,
         "mae_c": 0.79,
-        "n": 31,
+        "n": 32,
         "rmse_c": 0.95
       }
     }
@@ -769,6 +769,13 @@
       "tmax_hourly": 32.1,
       "tmin_10min": 22.4,
       "tmin_hourly": 22.6
+    },
+    "2026-12-25": {
+      "readings": 148,
+      "tmax_10min": 31.7,
+      "tmax_hourly": 30.8,
+      "tmin_10min": 20.0,
+      "tmin_hourly": 20.7
     }
   },
   "station_id": "IROSAR145",
