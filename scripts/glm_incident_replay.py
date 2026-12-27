@@ -112,7 +112,9 @@ def select_scenes(items, start, end):
 def find_gaps(scenes, start, end, tolerance=1.0):
     """Intervalos [desde, hasta) sin ninguna escena que los cubra."""
     gaps, cursor = [], start
-    for sc in scenes:
+    for sc in sorted(scenes, key=lambda sc: sc["start"]):
+        if sc["start"] >= end:
+            break  # escenas posteriores a la ventana no crean huecos dentro de ella
         if not sc.get("readable", True):
             continue
         if (sc["start"] - cursor).total_seconds() > tolerance:

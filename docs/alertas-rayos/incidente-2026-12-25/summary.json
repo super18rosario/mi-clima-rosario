@@ -1,0 +1,37 @@
+{
+  "window_utc": [
+    "2026-12-25T17:50:00Z",
+    "2026-12-25T19:35:00Z"
+  ],
+  "scenes_listed": 315,
+  "scenes_expected": 315,
+  "scenes_unreadable": 0,
+  "coverage_gaps": [],
+  "flashes_150km": 6873,
+  "flashes_by_band": {
+    "50km": 207,
+    "25km": 82,
+    "10km": 19
+  },
+  "closest_km": 2.49,
+  "first_crossings": {
+    "50km": {
+      "flash_utc": "2026-12-25T18:21:28.022432Z",
+      "km": 48.7,
+      "available_utc": "2026-12-25T18:21:47Z",
+      "provider_latency_s": 19.0
+    },
+    "25km": {
+      "flash_utc": "2026-12-25T18:25:15.127035Z",
+      "km": 19.6,
+      "available_utc": "2026-12-25T18:25:35Z",
+      "provider_latency_s": 19.9
+    },
+    "10km": {
+      "flash_utc": "2026-12-25T18:44:49.785232Z",
+      "km": 9.3,
+      "available_utc": "2026-12-25T18:45:12Z",
+      "provider_latency_s": 22.2
+    }
+  }
+}

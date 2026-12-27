@@ -9,7 +9,7 @@ Funciona igual en una computadora propia con Linux o en una máquina gratuita en
 | Ciclo por minuto | `scripts/glm_alert_runner.py ciclo` | Lista NOAA, descarga escenas nuevas, evalúa con la política del PR #11 y entrega en simulado. |
 | Estado | `SqliteStore` | SQLite transaccional (`BEGIN IMMEDIATE`) con compare-and-swap y lease con fencing. Un solo consumidor por máquina. |
 | Entrega simulada | `SimulatedTransport` | Deduplica por (id, reenvío), como la clave de idempotencia de un proveedor. Registra también las llamadas repetidas. |
-| Vigía | `scripts/glm_alert_runner.py vigia` | Sale con error si no hubo un ciclo completo en 3 min, si la cobertura NOAA del último ciclo es incompleta o si hay avisos pendientes de aceptación simulada. Los duplicados no renuevan el pulso. No certifica recepción real. |
+| Vigía | `scripts/glm_alert_runner.py vigia` | Sale con error si no hubo un ciclo completo en 3 min, si ningún ciclo correcto de los últimos 10 min tuvo cobertura NOAA completa, o si hay avisos pendientes de aceptación simulada. Una escena faltante de 20 s deja la ventana incompleta hasta ~4 min. Medido en 5 tormentas, eso ocurre en 0–17 % de los minutos; se informa «hueco breve» y no es una falla. Los duplicados no renuevan el pulso. No certifica recepción real. |
 | Programación | `glm-alerta.timer` / `.service`, `glm-vigia.timer` / `.service` | systemd: ciclo cada minuto y vigía cada 5 min. |
 
 ## Presupuestos y límites de tiempo (el proceso debe terminar antes del lease de 55 s)

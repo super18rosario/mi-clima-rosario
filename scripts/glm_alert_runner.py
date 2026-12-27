@@ -49,6 +49,11 @@ FETCH_BUDGET = dt.timedelta(seconds=25)  # presupuesto blando antes de iniciar c
 LOOKBACK = dt.timedelta(minutes=16)      # escenas a listar: reintentos de 15 min incluidos
 HARD_LIMIT = 50                          # segundos: SIGALRM mata el proceso (< LEASE_TTL 55)
 MAX_SILENCE = dt.timedelta(minutes=3)    # vigía: sin ciclo correcto en 3 min = falla
+# Vigía: una escena de 20 s que falta deja la ventana incompleta unos 5 min. Medido
+# en datos reales (19, 20, 21 y 25-dic): 0-21 % de los minutos, en tramos de hasta 5.
+# Solo es falla si NINGÚN ciclo correcto de los últimos 10 min tuvo cobertura completa
+# (igual que DEGRADED_AFTER del servicio, que ya avisa de degradación al usuario).
+COVERAGE_GRACE = svc.DEGRADED_AFTER
 
 
 def real_clock():
@@ -108,6 +113,12 @@ class SqliteStore:
         with self._db() as db:
             db.execute("INSERT INTO runs VALUES (?, ?, ?, ?)", (iso(at), outcome, seconds, detail))
             db.execute("DELETE FROM runs WHERE at < ?", (iso(at - dt.timedelta(days=7)),))
+
+    def ok_runs_since(self, since):
+        with self._db() as db:
+            rows = db.execute("SELECT at FROM runs WHERE outcome = 'ok' AND julianday(at) >= julianday(?)"
+                              " ORDER BY julianday(at)", (iso(since),)).fetchall()
+        return [parse_utc(r[0]) for r in rows]
 
     def last_ok(self):
         with self._db() as db:
@@ -245,8 +256,9 @@ def check_health(store, now, max_silence=MAX_SILENCE):
     """(sano, mensaje): ejecución reciente, cobertura y entrega simulada por separado.
 
     Un OK de ejecución no implica cobertura ni recepción. La cobertura se evalúa
-    en el instante del último ciclo completo, para no exigir escenas del minuto
-    que todavía no tocaba procesar. Un pendiente vigente degrada la salud aunque
+    en el instante de cada ciclo completo, para no exigir escenas del minuto
+    que todavía no tocaba procesar; falla si ninguno de los últimos COVERAGE_GRACE
+    la tuvo completa (un hueco breve de NOAA no es una falla del piloto). Un pendiente vigente degrada la salud aunque
     su próximo intento esté sujeto a backoff.
     """
     last = store.last_ok()
@@ -255,14 +267,19 @@ def check_health(store, now, max_silence=MAX_SILENCE):
     age = now - last
     execution_ok = dt.timedelta(0) <= age <= max_silence
     state, _ = store.load()
-    obs = svc.observe(state, last)
-    coverage_ok = obs["has_data"] and obs["coverage_complete"]
+    def covered(at):
+        obs = svc.observe(state, at)
+        return obs["has_data"] and obs["coverage_complete"]
+
+    covered_now = covered(last)
+    coverage_ok = covered_now or any(covered(t) for t in store.ok_runs_since(last - COVERAGE_GRACE)
+                                      if t <= last)
     pending = sum(1 for m in state["outbox"]
                   if m.get("pending_send") and not m.get("expired") and not m.get("acked"))
     delivery_ok = pending == 0
     msg = (f"ejecución: último ciclo correcto hace {int(age.total_seconds())} s"
            f" ({'OK' if execution_ok else 'FALLA'}); "
-           f"cobertura NOAA: {'OK' if coverage_ok else 'INCOMPLETA'}; "
+           f"cobertura NOAA: {'OK' if covered_now else 'OK (hueco breve)' if coverage_ok else 'INCOMPLETA'}; "
            f"entrega simulada: {pending} pendiente(s); recepción real no verificada")
     return execution_ok and coverage_ok and delivery_ok, msg
 

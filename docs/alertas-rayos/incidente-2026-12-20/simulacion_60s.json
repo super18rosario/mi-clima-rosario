@@ -18,6 +18,11 @@
       "text": "ALERTA: actividad eléctrica a 21 km de Rosario (05:53). Buscá refugio."
     },
     {
+      "id": "2026-12-20T09:24:00Z-level-alert",
+      "at": "2026-12-20T09:24:00Z",
+      "text": "ALERTA: actividad eléctrica a 24 km de Rosario (06:24). Buscá refugio."
+    },
+    {
       "id": "2026-12-20T09:45:00Z-level-immediate",
       "at": "2026-12-20T09:45:00Z",
       "text": "ALERTA INMEDIATA: actividad eléctrica a 8 km de Rosario (06:45). Refugiate ya."
@@ -32,15 +37,15 @@
   ],
   "log_tail": [
     {
-      "at": "2026-12-20T08:53:00Z",
+      "at": "2026-12-20T09:24:00Z",
       "event": "delivered_to_provider",
-      "id": "2026-12-20T08:53:00Z-level-alert",
+      "id": "2026-12-20T09:24:00Z-level-alert",
       "attempt": 1
     },
     {
-      "at": "2026-12-20T08:53:00Z",
+      "at": "2026-12-20T09:24:00Z",
       "event": "acked",
-      "id": "2026-12-20T08:53:00Z-level-alert"
+      "id": "2026-12-20T09:24:00Z-level-alert"
     },
     {
       "at": "2026-12-20T09:45:00Z",

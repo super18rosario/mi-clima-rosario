@@ -15,7 +15,7 @@ Horas en Uruguay (UY).
 | **Primer rayo ≤10 km** | 20:00:28 | 04:22:18 (5,5 km) |
 | **Mínimo** | 1,6 km | **0,2 km** (06:50 y 07:00) |
 | **Qué mostró el sitio** | ≤50 km recién a las 18:41; nunca 25 ni 10 km | Publicó a las 04:05 (0 a ≤50 km) y a las 05:30 (27,5 km). Los rayos a 2,6 km de 04:20–04:50 **nunca aparecieron**. |
-| **Prototipo, cada 1 min (simulado)** | 17:17 prealerta · 19:03 alerta · 20:01 inmediata | **04:19 alerta · 04:23 inmediata** · 05:53 alerta · 06:45 inmediata |
+| **Prototipo, cada 1 min (simulado)** | 17:17 prealerta · 19:03 alerta · 20:01 inmediata | **04:19 alerta · 04:23 inmediata** · 05:53 alerta · 06:24 alerta · 06:45 inmediata |
 
 **Lección del 20-dic:**
 - Una tormenta puede **nacer** sobre Rosario. La prealerta a 50 km no siempre da margen.

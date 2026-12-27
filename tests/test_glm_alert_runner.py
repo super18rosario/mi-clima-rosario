@@ -272,6 +272,28 @@ class WatchdogTests(Base):
         run.run_once(self.store, scenes, lambda k: [], policy, self.transport, Clock(T0))
         self.assertFalse(run.check_health(self.store, T0 - dt.timedelta(seconds=1))[0])
 
+    def test_brief_noaa_gap_is_not_an_alarm(self):
+        # Medido en datos reales: falta una escena de 20 s y la ventana queda incompleta ~5 min.
+        missing = T0 - dt.timedelta(minutes=2)
+        for i in range(-3, 1):
+            run.run_once(self.store, lambda n: scenes(n, skip={missing}), lambda k: [], policy,
+                         self.transport, Clock(T0 + dt.timedelta(minutes=i)))
+        healthy, msg = run.check_health(self.store, T0)
+        self.assertTrue(healthy, msg)
+        self.assertIn("cobertura NOAA: OK (hueco breve)", msg)
+
+    def test_persistent_noaa_outage_is_an_alarm(self):
+        stop = T0
+        for i in range(0, 14):
+            now = T0 + dt.timedelta(minutes=i)
+            run.run_once(self.store, lambda n: [x for x in scenes(n) if x[1] <= stop], lambda k: [],
+                         policy, self.transport, Clock(now))
+        now = T0 + dt.timedelta(minutes=13)
+        healthy, msg = run.check_health(self.store, now)
+        self.assertFalse(healthy)
+        self.assertIn("cobertura NOAA: INCOMPLETA", msg)
+        self.assertIn("ejecución: último ciclo correcto hace 0 s (OK)", msg)
+
     def test_cli_exit_codes(self):
         cmd = [sys.executable, str(ROOT / "scripts" / "glm_alert_runner.py"), "vigia", str(self.db)]
         self.assertEqual(subprocess.run(cmd, capture_output=True).returncode, 1)
@@ -279,6 +301,24 @@ class WatchdogTests(Base):
         run.run_once(self.store, scenes, lambda k: [], policy, self.transport, Clock(now))
         res = subprocess.run(cmd, capture_output=True, text=True)
         self.assertEqual(res.returncode, 0, res.stdout)
+
+
+class FindGapsWindowTests(unittest.TestCase):
+    def test_missing_scene_after_window_is_not_a_gap_inside_it(self):
+        from glm_incident_replay import find_gaps
+        start, end = T0 - dt.timedelta(minutes=5), T0 - dt.timedelta(seconds=90)
+        sc = [{"start": svc.scene_bounds(k)[0], "end": svc.scene_bounds(k)[1], "readable": True}
+              for k, _ in scenes(T0, minutes=6) if svc.scene_bounds(k)[0] != T0 - dt.timedelta(seconds=60)]
+        self.assertEqual(find_gaps(sc, start, end), [])
+        inside = [s for s in sc if s["start"] != T0 - dt.timedelta(minutes=3)]
+        self.assertEqual(len(find_gaps(inside, start, end)), 1)
+
+    def test_unsorted_input_gives_same_result(self):
+        from glm_incident_replay import find_gaps
+        start, end = T0 - dt.timedelta(minutes=5), T0 - dt.timedelta(seconds=90)
+        sc = [{"start": svc.scene_bounds(k)[0], "end": svc.scene_bounds(k)[1], "readable": True}
+              for k, _ in scenes(T0, minutes=6)]
+        self.assertEqual(find_gaps(list(reversed(sc)), start, end), find_gaps(sc, start, end))
 
 
 class NoaaListerTests(unittest.TestCase):
