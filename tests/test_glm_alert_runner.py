@@ -213,7 +213,7 @@ class RunOnceTests(Base):
 
 class WatchdogTests(Base):
     def test_no_runs_is_unhealthy(self):
-        self.assertEqual(run.check_health(self.store, T0), (False, "sin ciclos correctos registrados"))
+        self.assertEqual(run.check_health(self.store, T0), (False, "ROJO: sin ciclos correctos registrados"))
 
     def test_recent_ok_is_healthy_and_old_ok_is_not(self):
         self.assertEqual(run.run_once(self.store, scenes, lambda k: [], policy,
@@ -280,7 +280,8 @@ class WatchdogTests(Base):
                          self.transport, Clock(T0 + dt.timedelta(minutes=i)))
         healthy, msg = run.check_health(self.store, T0)
         self.assertTrue(healthy, msg)
-        self.assertIn("cobertura NOAA: OK (hueco breve)", msg)
+        self.assertEqual(run.health(self.store, T0)[0], "amarillo")
+        self.assertIn("cobertura NOAA: DEGRADADA", msg)
 
     def test_persistent_noaa_outage_is_an_alarm(self):
         stop = T0
@@ -293,6 +294,62 @@ class WatchdogTests(Base):
         self.assertFalse(healthy)
         self.assertIn("cobertura NOAA: INCOMPLETA", msg)
         self.assertIn("ejecución: último ciclo correcto hace 0 s (OK)", msg)
+
+    def _late(self, n):
+        """Escenas de t-2 y t-1 min aún no llegaron en t (llegan al minuto siguiente)."""
+        late = {n - dt.timedelta(minutes=2), n - dt.timedelta(minutes=1)}
+        return [x for x in scenes(n) if svc.scene_bounds(x[0])[0] not in late]
+
+    def test_late_scenes_never_count_as_coverage_seen_in_real_time(self):
+        # Reproducción de la auditoría W1 (ChatGPT, 27-dic): 14 ciclos «ok», ninguno con
+        # cobertura completa en su momento; recalcular con el estado actual daba verde.
+        for i in range(14):
+            now = T0 + dt.timedelta(minutes=i)
+            self.assertEqual(run.run_once(self.store, self._late, lambda k: [], policy,
+                                          self.transport, Clock(now)), "ok")
+            state, _ = self.store.load()
+            self.assertFalse(state["coverage_log"][-1]["complete"])
+            status, msg = run.health(self.store, now)
+            self.assertEqual(status, "rojo", f"minuto {i}: {msg}")
+            self.assertIn("INCOMPLETA", msg)
+
+    def test_real_recovery_turns_green(self):
+        for i in range(3):
+            run.run_once(self.store, self._late, lambda k: [], policy, self.transport,
+                         Clock(T0 + dt.timedelta(minutes=i)))
+        now = T0 + dt.timedelta(minutes=3)
+        run.run_once(self.store, scenes, lambda k: [], policy, self.transport, Clock(now))
+        self.assertEqual(run.health(self.store, now)[0], "verde")
+
+    def test_exact_ten_minute_grace_window(self):
+        run.run_once(self.store, scenes, lambda k: [], policy, self.transport, Clock(T0))
+        stop = T0
+        # NOAA deja de publicar en T0. El minuto 1 todavía tiene la ventana cubierta; desde
+        # el 2 falta cobertura: amarillo hasta 10 min después del último ciclo completo (11).
+        for i in range(1, 14):
+            now = T0 + dt.timedelta(minutes=i)
+            run.run_once(self.store, lambda n: [x for x in scenes(n) if x[1] <= stop], lambda k: [],
+                         policy, self.transport, Clock(now))
+            expected = "verde" if i == 1 else "amarillo" if i <= 11 else "rojo"
+            self.assertEqual(run.health(self.store, now)[0], expected, f"minuto {i}")
+
+    def test_missing_coverage_record_is_unknown(self):
+        run.run_once(self.store, scenes, lambda k: [], policy, self.transport, Clock(T0))
+        state, version = self.store.load()
+        state["coverage_log"] = []  # datos históricos sin indicador
+        self.store.save(state, version)
+        self.assertEqual(run.health(self.store, T0)[0], "rojo")
+
+    def test_cli_exit_code_yellow(self):
+        now = run.real_clock().replace(second=0, microsecond=0)
+        missing = now - dt.timedelta(minutes=2)  # todavía no visible en el ciclo anterior (now-3)
+        run.run_once(self.store, scenes, lambda k: [], policy, self.transport, Clock(now - dt.timedelta(minutes=3)))
+        run.run_once(self.store, lambda n: scenes(n, skip={missing}), lambda k: [], policy,
+                     self.transport, Clock(now))
+        cmd = [sys.executable, str(ROOT / "scripts" / "glm_alert_runner.py"), "vigia", str(self.db)]
+        res = subprocess.run(cmd, capture_output=True, text=True)
+        self.assertEqual(res.returncode, 3, res.stdout)
+        self.assertTrue(res.stdout.startswith("AMARILLO"))
 
     def test_cli_exit_codes(self):
         cmd = [sys.executable, str(ROOT / "scripts" / "glm_alert_runner.py"), "vigia", str(self.db)]

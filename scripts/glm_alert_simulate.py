@@ -24,10 +24,21 @@ def load_replay(folder):
     folder = pathlib.Path(folder)
     scenes = [r for r in csv.DictReader(open(folder / "scenes.csv"))]
     start_to_key = {r["scene_start_utc"]: r["key"] for r in scenes}
-    flashes = {key: [] for key in start_to_key.values()}
+    # Solo las escenas legibles tienen lista de destellos (aunque sea vacía). Una ilegible
+    # no está en el diccionario: fetch falla y queda como hueco, nunca como «sin rayos».
+    flashes = {r["key"]: [] for r in scenes if r["readable"] == "True"}
     for r in csv.DictReader(open(folder / "flashes.csv")):
         flashes[start_to_key[r["scene_start_utc"]]].append((parse_utc(r["flash_first_event_utc"]), float(r["km"])))
     return scenes, flashes
+
+
+def replay_fetch(flashes):
+    """fetch para el servicio: escena ilegible (ausente de `flashes`) = error de lectura."""
+    def fetch(key):
+        if key not in flashes:
+            raise ValueError("escena ilegible en la reconstrucción")
+        return flashes[key]
+    return fetch
 
 
 def simulate(scenes, flashes, policy, start, end, cadence_s=60, outbox_path=None, fail_until=None, device_acks=True):
@@ -46,7 +57,7 @@ def simulate(scenes, flashes, policy, start, end, cadence_s=60, outbox_path=None
     while now <= end:
         visible = [(r["key"], parse_utc(r["s3_last_modified_utc"])) for r in scenes
                    if parse_utc(r["s3_last_modified_utc"]) <= now]
-        obs, result = svc.step(state, visible, lambda k: flashes.get(k, []), policy, transport, now)
+        obs, result = svc.step(state, visible, replay_fetch(flashes), policy, transport, now)
         if device_acks:  # el dispositivo confirma en el mismo ciclo; sin ack habría reenvíos
             for m in state["outbox"]:
                 if m["delivered"] and not m["acked"]:

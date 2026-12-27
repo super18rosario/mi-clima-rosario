@@ -49,7 +49,7 @@ FETCH_BUDGET = dt.timedelta(seconds=25)  # presupuesto blando antes de iniciar c
 LOOKBACK = dt.timedelta(minutes=16)      # escenas a listar: reintentos de 15 min incluidos
 HARD_LIMIT = 50                          # segundos: SIGALRM mata el proceso (< LEASE_TTL 55)
 MAX_SILENCE = dt.timedelta(minutes=3)    # vigía: sin ciclo correcto en 3 min = falla
-# Vigía: una escena de 20 s que falta deja la ventana incompleta unos 5 min. Medido
+# Vigía: una escena de 20 s que falta deja la ventana incompleta unos 4 min. Medido
 # en datos reales (19, 20, 21 y 25-dic): 0-21 % de los minutos, en tramos de hasta 5.
 # Solo es falla si NINGÚN ciclo correcto de los últimos 10 min tuvo cobertura completa
 # (igual que DEGRADED_AFTER del servicio, que ya avisa de degradación al usuario).
@@ -113,12 +113,6 @@ class SqliteStore:
         with self._db() as db:
             db.execute("INSERT INTO runs VALUES (?, ?, ?, ?)", (iso(at), outcome, seconds, detail))
             db.execute("DELETE FROM runs WHERE at < ?", (iso(at - dt.timedelta(days=7)),))
-
-    def ok_runs_since(self, since):
-        with self._db() as db:
-            rows = db.execute("SELECT at FROM runs WHERE outcome = 'ok' AND julianday(at) >= julianday(?)"
-                              " ORDER BY julianday(at)", (iso(since),)).fetchall()
-        return [parse_utc(r[0]) for r in rows]
 
     def last_ok(self):
         with self._db() as db:
@@ -252,43 +246,56 @@ def run_once(store, lister, download, policy, transport, clock=real_clock):
     return outcome
 
 
-def check_health(store, now, max_silence=MAX_SILENCE):
-    """(sano, mensaje): ejecución reciente, cobertura y entrega simulada por separado.
+def health(store, now, max_silence=MAX_SILENCE):
+    """(estado, mensaje), estado: "verde", "amarillo" o "rojo".
 
-    Un OK de ejecución no implica cobertura ni recepción. La cobertura se evalúa
-    en el instante de cada ciclo completo, para no exigir escenas del minuto
-    que todavía no tocaba procesar; falla si ninguno de los últimos COVERAGE_GRACE
-    la tuvo completa (un hueco breve de NOAA no es una falla del piloto). Un pendiente vigente degrada la salud aunque
-    su próximo intento esté sujeto a backoff.
+    - Ejecución: último ciclo «ok» dentro de max_silence (los duplicate no cuentan).
+    - Cobertura: la registrada por cada ciclo en su propio commit (coverage_log), tal
+      como la vio en ese momento; nunca se recalcula con escenas que llegaron después.
+      Un registro ausente es desconocido = sin cobertura. Amarillo desde el primer
+      ciclo incompleto; rojo si ningún ciclo de los últimos COVERAGE_GRACE la tuvo.
+    - Entrega simulada: un aviso pendiente de aceptación es rojo.
+    «Verde» no significa ausencia de rayos ni recepción en el celular.
     """
     last = store.last_ok()
     if last is None:
-        return False, "sin ciclos correctos registrados"
+        return "rojo", "sin ciclos correctos registrados"
     age = now - last
     execution_ok = dt.timedelta(0) <= age <= max_silence
     state, _ = store.load()
-    def covered(at):
-        obs = svc.observe(state, at)
-        return obs["has_data"] and obs["coverage_complete"]
-
-    covered_now = covered(last)
-    coverage_ok = covered_now or any(covered(t) for t in store.ok_runs_since(last - COVERAGE_GRACE)
-                                      if t <= last)
+    log = {e["at"]: e for e in state.get("coverage_log", [])}
+    covered_now = log.get(iso(last), {}).get("complete") is True
+    recent = [e for e in log.values() if last - COVERAGE_GRACE <= parse_utc(e["at"]) <= last]
+    covered_recently = any(e.get("complete") is True for e in recent)
     pending = sum(1 for m in state["outbox"]
                   if m.get("pending_send") and not m.get("expired") and not m.get("acked"))
-    delivery_ok = pending == 0
+    if not execution_ok or not covered_recently or pending:
+        status = "rojo"
+    elif not covered_now:
+        status = "amarillo"
+    else:
+        status = "verde"
+    coverage = ("OK" if covered_now else
+                "DEGRADADA (hubo cobertura completa en los últimos 10 min)" if covered_recently else
+                "INCOMPLETA (sin cobertura completa observada en 10 min)")
     msg = (f"ejecución: último ciclo correcto hace {int(age.total_seconds())} s"
-           f" ({'OK' if execution_ok else 'FALLA'}); "
-           f"cobertura NOAA: {'OK' if covered_now else 'OK (hueco breve)' if coverage_ok else 'INCOMPLETA'}; "
-           f"entrega simulada: {pending} pendiente(s); recepción real no verificada")
-    return execution_ok and coverage_ok and delivery_ok, msg
+           f" ({'OK' if execution_ok else 'FALLA'}); cobertura NOAA: {coverage}; "
+           f"entrega simulada: {pending} pendiente(s); recepción real no verificada; "
+           f"no indica ausencia de rayos")
+    return status, msg
+
+
+def check_health(store, now, max_silence=MAX_SILENCE):
+    """(sano, mensaje): sano salvo rojo. El amarillo se informa en el mensaje."""
+    status, msg = health(store, now, max_silence)
+    return status != "rojo", f"{status.upper()}: {msg}"
 
 
 def main(argv):
     if len(argv) >= 2 and argv[0] == "vigia":
-        ok, msg = check_health(SqliteStore(argv[1]), real_clock())
-        print(("OK " if ok else "FALLA ") + msg)
-        return 0 if ok else 1
+        status, msg = health(SqliteStore(argv[1]), real_clock())
+        print(f"{status.upper()}: {msg}")
+        return {"verde": 0, "amarillo": 3}.get(status, 1)
     if len(argv) == 4 and argv[0] == "ciclo":
         signal.alarm(HARD_LIMIT)  # límite duro: acción por defecto de SIGALRM = terminar
         sys.path.insert(0, str(pathlib.Path(argv[3]).resolve()))

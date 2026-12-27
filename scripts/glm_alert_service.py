@@ -475,7 +475,13 @@ def _locked_cycle(store, items, fetch, policy, transport, now, cycle_id, owner, 
     done = state.setdefault("cycles_done", [])
     if cycle_id in done:
         return "duplicate"
-    evaluate_cycle(state, items, fetch, policy, now)
+    obs, _ = evaluate_cycle(state, items, fetch, policy, now)
+    # Cobertura observada EN ESTE ciclo, con lo disponible en `now`; se guarda en el
+    # mismo commit. El vigía la lee tal cual: nunca la recalcula con escenas tardías.
+    log = state.setdefault("coverage_log", [])
+    log.append({"at": iso(now), "complete": bool(obs["has_data"] and obs["coverage_complete"]),
+                "gaps": obs["gaps"]})
+    del log[:-60]
     done.append(cycle_id)
     del done[:-240]
     if clock() >= deadline:
