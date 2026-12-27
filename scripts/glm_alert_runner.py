@@ -50,7 +50,7 @@ LOOKBACK = dt.timedelta(minutes=16)      # escenas a listar: reintentos de 15 mi
 HARD_LIMIT = 50                          # segundos: SIGALRM mata el proceso (< LEASE_TTL 55)
 MAX_SILENCE = dt.timedelta(minutes=3)    # vigía: sin ciclo correcto en 3 min = falla
 # Vigía: una escena de 20 s que falta deja la ventana incompleta unos 4 min. Medido
-# en datos reales (19, 20, 21 y 25-dic): 0-21 % de los minutos, en tramos de hasta 5.
+# en datos reales (19, 20, 21 y 25-dic): 0-17 % de los minutos, en tramos de hasta 4.
 # Solo es falla si NINGÚN ciclo correcto de los últimos 10 min tuvo cobertura completa
 # (igual que DEGRADED_AFTER del servicio, que ya avisa de degradación al usuario).
 COVERAGE_GRACE = svc.DEGRADED_AFTER
@@ -113,6 +113,13 @@ class SqliteStore:
         with self._db() as db:
             db.execute("INSERT INTO runs VALUES (?, ?, ?, ?)", (iso(at), outcome, seconds, detail))
             db.execute("DELETE FROM runs WHERE at < ?", (iso(at - dt.timedelta(days=7)),))
+
+    def ok_times_since(self, since):
+        """Marcas (iso) de los ciclos finalizados «ok» desde `since`."""
+        with self._db() as db:
+            rows = db.execute("SELECT at FROM runs WHERE outcome = 'ok' AND julianday(at) >= julianday(?)",
+                              (iso(since),)).fetchall()
+        return {r[0] for r in rows}
 
     def last_ok(self):
         with self._db() as db:
@@ -263,7 +270,10 @@ def health(store, now, max_silence=MAX_SILENCE):
     age = now - last
     execution_ok = dt.timedelta(0) <= age <= max_silence
     state, _ = store.load()
-    log = {e["at"]: e for e in state.get("coverage_log", [])}
+    # Solo cuenta la cobertura de ciclos FINALIZADOS «ok» (misma marca temporal): un
+    # ciclo que guardó el primer CAS y luego falló (error, caída, duplicate) no da gracia.
+    finished = store.ok_times_since(last - COVERAGE_GRACE)
+    log = {e["at"]: e for e in state.get("coverage_log", []) if e["at"] in finished}
     covered_now = log.get(iso(last), {}).get("complete") is True
     recent = [e for e in log.values() if last - COVERAGE_GRACE <= parse_utc(e["at"]) <= last]
     covered_recently = any(e.get("complete") is True for e in recent)

@@ -333,6 +333,49 @@ class WatchdogTests(Base):
             expected = "verde" if i == 1 else "amarillo" if i <= 11 else "rojo"
             self.assertEqual(run.health(self.store, now)[0], expected, f"minuto {i}")
 
+    def test_failed_cycle_coverage_does_not_grant_grace(self):
+        # Auditoría ChatGPT 27-dic: t0 guarda cobertura completa en el primer CAS y el
+        # segundo CAS falla (error, sin last_ok); t+1 es «ok» pero incompleto → rojo.
+        real_save, calls = self.store.save, []
+
+        def second_cas_fails(state, version, owner=None, at=None):
+            calls.append(version)
+            if len(calls) == 2:
+                raise svc.Conflict("segundo CAS interrumpido")
+            return real_save(state, version, owner, at)
+
+        self.store.save = second_cas_fails
+        self.assertEqual(run.run_once(self.store, scenes, lambda k: [], policy, self.transport,
+                                      Clock(T0)), "error")
+        self.store.save = real_save
+        state, _ = self.store.load()
+        self.assertTrue(state["coverage_log"][-1]["complete"])  # sí se guardó la observación
+        nxt = T0 + dt.timedelta(minutes=2)
+        missing = T0  # en la ventana del ciclo siguiente; todavía no visible en t0
+        self.assertEqual(run.run_once(self.store, lambda n: scenes(n, skip={missing}), lambda k: [],
+                                      policy, self.transport, Clock(nxt)), "ok")
+        self.assertFalse(self.store.load()[0]["coverage_log"][-1]["complete"])
+        status, msg = run.health(self.store, nxt)
+        self.assertEqual(status, "rojo", msg)
+
+    def test_duplicate_cycle_coverage_does_not_grant_grace(self):
+        state, version = self.store.load()
+        state["cycles_done"] = [svc.iso(T0)]
+        state["coverage_log"] = [{"at": svc.iso(T0), "complete": True, "gaps": []}]
+        self.store.save(state, version)
+        self.assertEqual(run.run_once(self.store, scenes, lambda k: [], policy, self.transport,
+                                      Clock(T0)), "duplicate")
+        nxt = T0 + dt.timedelta(minutes=2)
+        missing = T0
+        run.run_once(self.store, lambda n: scenes(n, skip={missing}), lambda k: [], policy,
+                     self.transport, Clock(nxt))
+        self.assertFalse(self.store.load()[0]["coverage_log"][-1]["complete"])
+        self.assertEqual(run.health(self.store, nxt)[0], "rojo")
+
+    def test_vigia_unit_accepts_yellow_exit_code(self):
+        unit = (ROOT / "docs" / "alertas-rayos" / "piloto-linux" / "glm-vigia.service").read_text()
+        self.assertIn("SuccessExitStatus=3", unit)
+
     def test_missing_coverage_record_is_unknown(self):
         run.run_once(self.store, scenes, lambda k: [], policy, self.transport, Clock(T0))
         state, version = self.store.load()

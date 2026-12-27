@@ -9,6 +9,9 @@ User=glm-alerta
 WorkingDirectory=/opt/glm-alerta/repo
 ExecStart=/opt/glm-alerta/venv/bin/python3 scripts/glm_alert_runner.py vigia /opt/glm-alerta/estado.db
 TimeoutStartSec=20
+# Amarillo (3) = hueco breve de NOAA: se informa en el mensaje, no es falla de la unidad.
+# Rojo (1) sí falla la unidad; el monitor externo debe distinguir ambos.
+SuccessExitStatus=3
 NoNewPrivileges=yes
 ProtectSystem=strict
 ProtectHome=yes
