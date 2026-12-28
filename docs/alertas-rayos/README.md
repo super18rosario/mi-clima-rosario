@@ -24,9 +24,9 @@ En ninguno de los dos casos se conoce la ubicación del dispositivo.
 - El vigía usa la cobertura que **cada ciclo vio en su momento**, y solo la de ciclos finalizados «ok»: verde, amarillo o rojo.
 - La unidad systemd acepta el amarillo.
 
-**Pruebas:** 305 en total (1 omitida en esta rama sin el PR #11; con el PR #11, 305 OK):
+**Pruebas:** 312 en total (1 omitida en esta rama sin el PR #11; con el PR #11, 312 OK):
 - 62 del servicio;
-- 39 del adaptador;
+- 46 del adaptador;
 - 3 del simulador;
 - el resto, del sitio.
 
@@ -260,7 +260,7 @@ Los resultados están en `incidente-2026-12-19/simulacion_60s.json` y `simulacio
 
 **Sexta revisión (4 pruebas):** límite duro de ciclo de 45 s (< TTL de 55 s), que no guarda ni envía si se supera; fencing en cada guardado, de modo que un dueño con el lease vencido recibe `Conflict`.
 
-**Suite completa del repo (28-dic):** 305 pruebas OK, con 1 omitida en esta rama sin el PR #11; junto con los archivos del PR #11 (`238feff`), 305 OK. Incluye `tests/test_glm_alert_runner.py` (39, adaptador y vigía) y `tests/test_glm_alert_simulate.py` (3, escenas ilegibles).
+**Suite completa del repo (28-dic):** 312 pruebas OK, con 1 omitida en esta rama sin el PR #11; junto con los archivos del PR #11 (`238feff`), 312 OK. Incluye `tests/test_glm_alert_runner.py` (46, adaptador y vigía) y `tests/test_glm_alert_simulate.py` (3, escenas ilegibles).
 
 ## 7. Reproducir
 

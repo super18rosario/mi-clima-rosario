@@ -114,12 +114,9 @@ class SqliteStore:
             db.execute("INSERT INTO runs VALUES (?, ?, ?, ?)", (iso(at), outcome, seconds, detail))
             db.execute("DELETE FROM runs WHERE at < ?", (iso(at - dt.timedelta(days=7)),))
 
-    def ok_times_since(self, since):
-        """Marcas (iso) de los ciclos finalizados «ok» desde `since`."""
+    def snapshot(self, grace):
         with self._db() as db:
-            rows = db.execute("SELECT at FROM runs WHERE outcome = 'ok' AND julianday(at) >= julianday(?)",
-                              (iso(since),)).fetchall()
-        return {r[0] for r in rows}
+            return _read_snapshot(db, grace)
 
     def last_ok(self):
         with self._db() as db:
@@ -128,6 +125,40 @@ class SqliteStore:
             row = db.execute("SELECT at FROM runs WHERE outcome = 'ok' "
                              "ORDER BY julianday(at) DESC, rowid DESC LIMIT 1").fetchone()
         return parse_utc(row[0]) if row and row[0] else None
+
+
+def _read_snapshot(db, grace):
+    """(estado, marcas «ok» recientes), en la transacción de lectura abierta en `db`.
+
+    Marcas: los ciclos finalizados «ok» desde (último ok − grace), en orden; vacío si no hay.
+    """
+    body = db.execute("SELECT body FROM state WHERE id = 1").fetchone()
+    state = json.loads(body[0]) if body else svc.new_state()
+    rows = db.execute(
+        "SELECT at FROM runs WHERE outcome = 'ok' AND julianday(at) >= "
+        "(SELECT max(julianday(at)) FROM runs WHERE outcome = 'ok') - ? "
+        "ORDER BY julianday(at), rowid", (grace.total_seconds() / 86400,)).fetchall()
+    return state, [r[0] for r in rows]
+
+
+class ReadOnlyStore:
+    """Lector del vigía: SQLite en modo solo lectura (URI mode=ro). No crea tablas, no
+    inserta y no toma el lock de escritura, así funciona con ReadOnlyPaths= de systemd.
+    Estado y ciclos se leen en UNA transacción de lectura: instantánea coherente."""
+
+    def __init__(self, path):
+        self.path = pathlib.Path(path)
+
+    def snapshot(self, grace):
+        if not self.path.exists():
+            raise FileNotFoundError(f"no existe la base de estado {self.path}")
+        uri = self.path.resolve().as_uri() + "?mode=ro"
+        with closing(sqlite3.connect(uri, uri=True, timeout=5, isolation_level=None)) as db:
+            db.execute("BEGIN")
+            try:
+                return _read_snapshot(db, grace)
+            finally:
+                db.execute("COMMIT")
 
 
 class _Tx:
@@ -264,15 +295,18 @@ def health(store, now, max_silence=MAX_SILENCE):
     - Entrega simulada: un aviso pendiente de aceptación es rojo.
     «Verde» no significa ausencia de rayos ni recepción en el celular.
     """
-    last = store.last_ok()
-    if last is None:
+    try:
+        state, ok_times = store.snapshot(COVERAGE_GRACE)
+    except (OSError, sqlite3.Error) as exc:
+        return "rojo", f"no se pudo leer el estado: {type(exc).__name__}: {str(exc)[:120]}"
+    if not ok_times:
         return "rojo", "sin ciclos correctos registrados"
+    last = parse_utc(ok_times[-1])
     age = now - last
     execution_ok = dt.timedelta(0) <= age <= max_silence
-    state, _ = store.load()
     # Solo cuenta la cobertura de ciclos FINALIZADOS «ok» (misma marca temporal): un
     # ciclo que guardó el primer CAS y luego falló (error, caída, duplicate) no da gracia.
-    finished = store.ok_times_since(last - COVERAGE_GRACE)
+    finished = set(ok_times)
     log = {e["at"]: e for e in state.get("coverage_log", []) if e["at"] in finished}
     covered_now = log.get(iso(last), {}).get("complete") is True
     recent = [e for e in log.values() if last - COVERAGE_GRACE <= parse_utc(e["at"]) <= last]
@@ -303,7 +337,7 @@ def check_health(store, now, max_silence=MAX_SILENCE):
 
 def main(argv):
     if len(argv) >= 2 and argv[0] == "vigia":
-        status, msg = health(SqliteStore(argv[1]), real_clock())
+        status, msg = health(ReadOnlyStore(argv[1]), real_clock())  # nunca escribe
         print(f"{status.upper()}: {msg}")
         return {"verde": 0, "amarillo": 3}.get(status, 1)
     if len(argv) == 4 and argv[0] == "ciclo":

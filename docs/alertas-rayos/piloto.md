@@ -101,7 +101,7 @@ Recomendación: **ntfy en el piloto**, sin tocar el sitio. Web Push puede venir 
 
 ### 6. Lo que ya está listo y probado (sandbox)
 
-> **Adaptador portable Linux** (22-dic): [`piloto-linux/`](piloto-linux/README.md). Incluye estado SQLite con lease y fencing, reloj real, timeouts de red, presupuesto de descargas, límite duro de 50 s, entrega simulada con deduplicación, vigía y unidades systemd (sin instalar). Tiene 39 pruebas, con reinicios reales (`SIGKILL` y `SIGALRM`). El vigía da verde, amarillo o rojo según la cobertura vista en cada ciclo finalizado. Sirve igual en la nube gratuita o en un equipo propio.
+> **Adaptador portable Linux** (22-dic): [`piloto-linux/`](piloto-linux/README.md). Incluye estado SQLite con lease y fencing, reloj real, timeouts de red, presupuesto de descargas, límite duro de 50 s, entrega simulada con deduplicación, vigía y unidades systemd (sin instalar). Tiene 46 pruebas, con reinicios reales (`SIGKILL` y `SIGALRM`). El vigía da verde, amarillo o rojo según la cobertura vista en cada ciclo finalizado. Sirve igual en la nube gratuita o en un equipo propio.
 
 - `scripts/glm_alert_service.py`, con 62 pruebas:
   - ingesta y cobertura;

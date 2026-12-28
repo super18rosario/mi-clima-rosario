@@ -7,6 +7,7 @@ sin duplicar avisos.
 import datetime as dt
 import os
 import pathlib
+import shutil
 import signal
 import subprocess
 import sys
@@ -419,6 +420,99 @@ class FindGapsWindowTests(unittest.TestCase):
         sc = [{"start": svc.scene_bounds(k)[0], "end": svc.scene_bounds(k)[1], "readable": True}
               for k, _ in scenes(T0, minutes=6)]
         self.assertEqual(find_gaps(list(reversed(sc)), start, end), find_gaps(sc, start, end))
+
+
+def _unprivileged():
+    """Prefijo para correr como usuario sin privilegios (root ignora los permisos de archivo)."""
+    if os.geteuid() != 0:
+        return []
+    if shutil.which("setpriv"):
+        return ["setpriv", "--reuid=65534", "--regid=65534", "--clear-groups"]
+    return None
+
+
+class ReadOnlyWatchdogTests(Base):
+    """Auditoría ChatGPT 28-dic: el vigía corre con ReadOnlyPaths=; nunca debe escribir."""
+
+    def _cli(self, db):
+        prefix = _unprivileged()
+        if prefix is None:
+            self.skipTest("no hay forma de correr como usuario sin privilegios")
+        cmd = prefix + [sys.executable, str(ROOT / "scripts" / "glm_alert_runner.py"), "vigia", str(db)]
+        return subprocess.run(cmd, capture_output=True, text=True)
+
+    def _read_only(self):
+        os.chmod(self.db, 0o444)
+        os.chmod(self.dir.name, 0o555)
+        self.addCleanup(os.chmod, self.dir.name, 0o755)
+
+    def _bytes(self):
+        return self.db.read_bytes(), os.stat(self.db).st_mtime_ns
+
+    def test_green_on_read_only_database_and_directory(self):
+        now = run.real_clock()
+        self.assertEqual(run.run_once(self.store, scenes, lambda k: [], policy, self.transport, Clock(now)), "ok")
+        self._read_only()
+        before = self._bytes()
+        res = self._cli(self.db)
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        self.assertTrue(res.stdout.startswith("VERDE"), res.stdout)
+        self.assertEqual(res.stderr, "")
+        self.assertEqual(self._bytes(), before)  # ni un byte cambiado
+
+    def test_yellow_on_read_only_database(self):
+        now = run.real_clock().replace(second=0, microsecond=0)
+        run.run_once(self.store, scenes, lambda k: [], policy, self.transport, Clock(now - dt.timedelta(minutes=3)))
+        run.run_once(self.store, lambda n: scenes(n, skip={now - dt.timedelta(minutes=2)}), lambda k: [],
+                     policy, self.transport, Clock(now))
+        self._read_only()
+        res = self._cli(self.db)
+        self.assertEqual(res.returncode, 3, res.stdout + res.stderr)
+        self.assertTrue(res.stdout.startswith("AMARILLO"), res.stdout)
+
+    def test_red_on_read_only_database_without_cycles(self):
+        self._read_only()
+        res = self._cli(self.db)
+        self.assertEqual(res.returncode, 1)
+        self.assertTrue(res.stdout.startswith("ROJO: sin ciclos correctos"), res.stdout)
+        self.assertEqual(res.stderr, "")
+
+    def test_missing_database_is_red_without_traceback_and_creates_nothing(self):
+        missing = pathlib.Path(self.dir.name) / "no-existe.db"
+        res = self._cli(missing)
+        self.assertEqual(res.returncode, 1)
+        self.assertTrue(res.stdout.startswith("ROJO: no se pudo leer el estado"), res.stdout)
+        self.assertNotIn("Traceback", res.stderr)
+        self.assertFalse(missing.exists())
+
+    def test_corrupt_database_is_red_without_traceback(self):
+        bad = pathlib.Path(self.dir.name) / "corrupta.db"
+        bad.write_bytes(b"esto no es sqlite" * 100)
+        res = self._cli(bad)
+        self.assertEqual(res.returncode, 1)
+        self.assertTrue(res.stdout.startswith("ROJO: no se pudo leer el estado"), res.stdout)
+        self.assertNotIn("Traceback", res.stderr)
+
+    def test_read_only_store_cannot_write_even_as_root(self):
+        run.run_once(self.store, scenes, lambda k: [], policy, self.transport, Clock(T0))
+        before = self._bytes()
+        reader = run.ReadOnlyStore(self.db)
+        state, ok_times = reader.snapshot(run.COVERAGE_GRACE)
+        self.assertEqual(ok_times, [svc.iso(T0)])
+        self.assertEqual(run.health(reader, T0)[0], "verde")
+        import sqlite3
+        from contextlib import closing
+        with closing(sqlite3.connect(self.db.resolve().as_uri() + "?mode=ro", uri=True)) as db:
+            with self.assertRaises(sqlite3.OperationalError):
+                db.execute("INSERT INTO runs VALUES ('x', 'ok', 0, NULL)")
+        self.assertEqual(self._bytes(), before)
+
+    def test_reader_and_writer_give_same_verdict(self):
+        for i in range(3):
+            run.run_once(self.store, scenes, lambda k: [], policy, self.transport,
+                         Clock(T0 + dt.timedelta(minutes=i)))
+        when = T0 + dt.timedelta(minutes=2)
+        self.assertEqual(run.health(run.ReadOnlyStore(self.db), when), run.health(self.store, when))
 
 
 class NoaaListerTests(unittest.TestCase):
