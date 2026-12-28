@@ -7,7 +7,11 @@
 
 Horas en Uruguay (UY).
 
-## Por qué hace falta: dos incidentes en 14 horas
+## Por qué hace falta
+
+> **Actualización 28-dic:** el 25-dic hubo dos casos más. A la tarde, la actividad llegó a 2,5 km y el prototipo habría dado la alerta inmediata a las 15:46, mientras el sitio publicó a las 15:20 y a las 16:50. A la noche, llegó a 0,96 km: el prototipo habría avisado a las 19:23 y el sitio mostró ≤10 km recién a las 20:40. El resumen de las cinco tormentas está en [`README.md`](README.md).
+
+### Los dos primeros incidentes, en 14 horas
 
 | | 19-dic | 20-dic |
 |---|---|---|
@@ -97,7 +101,7 @@ Recomendación: **ntfy en el piloto**, sin tocar el sitio. Web Push puede venir 
 
 ### 6. Lo que ya está listo y probado (sandbox)
 
-> **Adaptador portable Linux** (22-dic): [`piloto-linux/`](piloto-linux/README.md). Incluye estado SQLite con lease y fencing, reloj real, timeouts de red, presupuesto de descargas, límite duro de 50 s, entrega simulada con deduplicación, vigía y unidades systemd (sin instalar). Tiene 21 pruebas, con reinicios reales (`SIGKILL` y `SIGALRM`). Sirve igual en la nube gratuita o en un equipo propio.
+> **Adaptador portable Linux** (22-dic): [`piloto-linux/`](piloto-linux/README.md). Incluye estado SQLite con lease y fencing, reloj real, timeouts de red, presupuesto de descargas, límite duro de 50 s, entrega simulada con deduplicación, vigía y unidades systemd (sin instalar). Tiene 39 pruebas, con reinicios reales (`SIGKILL` y `SIGALRM`). El vigía da verde, amarillo o rojo según la cobertura vista en cada ciclo finalizado. Sirve igual en la nube gratuita o en un equipo propio.
 
 - `scripts/glm_alert_service.py`, con 62 pruebas:
   - ingesta y cobertura;
@@ -113,7 +117,7 @@ Recomendación: **ntfy en el piloto**, sin tocar el sitio. Web Push puede venir 
 - La política del PR #11 (`238feff`), formato v2.
 - **Reproducciones con datos NOAA reales:** las dos tormentas reconstruidas coinciden exactamente con lo que publicó producción.
 - **Falta para el piloto:**
-  - el adaptador del ejecutor: listar S3 cada minuto, leer, `step` y `save_state`;
+  - ~~el adaptador del ejecutor~~: hecho (`piloto-linux/`);
   - el transporte real;
   - el endpoint de ack;
   - el latido.

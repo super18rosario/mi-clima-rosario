@@ -1,0 +1,68 @@
+{
+  "cadence_s": 300,
+  "device_acks": true,
+  "messages": [
+    {
+      "id": "2026-12-25T21:10:00Z-level-prealert",
+      "at": "2026-12-25T21:10:00Z",
+      "text": "Prealerta: actividad eléctrica detectada por satélite a 50 km de Rosario (18:10)."
+    },
+    {
+      "id": "2026-12-25T21:40:00Z-level-alert",
+      "at": "2026-12-25T21:40:00Z",
+      "text": "ALERTA: actividad eléctrica a 22 km de Rosario (18:40). Buscá refugio."
+    },
+    {
+      "id": "2026-12-25T22:15:00Z-level-alert",
+      "at": "2026-12-25T22:15:00Z",
+      "text": "ALERTA: actividad eléctrica a 22 km de Rosario (19:15). Buscá refugio."
+    },
+    {
+      "id": "2026-12-25T22:25:00Z-level-immediate",
+      "at": "2026-12-25T22:25:00Z",
+      "text": "ALERTA INMEDIATA: actividad eléctrica a 3 km de Rosario (19:25). Refugiate ya."
+    },
+    {
+      "id": "2026-12-25T23:15:00Z-level-immediate",
+      "at": "2026-12-25T23:15:00Z",
+      "text": "ALERTA INMEDIATA: actividad eléctrica a 2 km de Rosario (20:15). Refugiate ya."
+    }
+  ],
+  "levels_seen": [
+    "alert",
+    "immediate",
+    "no_detection_within_50km",
+    "prealert",
+    "unknown"
+  ],
+  "log_tail": [
+    {
+      "at": "2026-12-25T22:45:00Z",
+      "event": "deescalated",
+      "from_rank": 3,
+      "to_rank": 2
+    },
+    {
+      "at": "2026-12-25T23:15:00Z",
+      "event": "enqueued",
+      "id": "2026-12-25T23:15:00Z-level-immediate"
+    },
+    {
+      "at": "2026-12-25T23:15:00Z",
+      "event": "delivered_to_provider",
+      "id": "2026-12-25T23:15:00Z-level-immediate",
+      "attempt": 1
+    },
+    {
+      "at": "2026-12-25T23:15:00Z",
+      "event": "acked",
+      "id": "2026-12-25T23:15:00Z-level-immediate"
+    },
+    {
+      "at": "2026-12-26T00:25:00Z",
+      "event": "deescalated",
+      "from_rank": 3,
+      "to_rank": 2
+    }
+  ]
+}

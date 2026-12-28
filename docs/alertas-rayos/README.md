@@ -1,4 +1,40 @@
-# Alerta activa de rayos: incidentes del 19 y 20-dic-2026 y propuesta (BORRADOR)
+# Alerta activa de rayos: incidentes de diciembre de 2026 y propuesta (BORRADOR)
+
+## Estado al 28-dic (resumen)
+
+**Cinco tormentas reconstruidas con los archivos GLM originales.** En todas, el sitio, que actualiza cada ~85 min, no mostró la actividad cercana a tiempo. El prototipo, cada 1 min y simulado, habría avisado en minutos.
+
+| Tormenta | Primer ≤10 km (GLM) | Mínimo | Qué mostró el sitio | Prototipo cada 60 s: alerta inmediata | Carpeta |
+|---|---|---|---|---|---|
+| 19-dic | 20:00:28 | 1,6 km | nunca ≤25 ni ≤10 km | 20:01 | `incidente-2026-12-19/` |
+| 20-dic | 04:22:18 | 0,2 km | 2,6 km de 04:20–04:50 nunca aparecieron | 04:23 | `incidente-2026-12-20/` |
+| 21-dic (referencias RadSat y Sigma) | — | 14,0 / 17,3 km | coincide en sus actualizaciones | alerta 20:38 / 22:57 | `referencias-2026-12-21/` |
+| 25-dic, tarde | 15:44:49 | 2,5 km | 15:20 y 16:50, todo el paso quedó entre medio | 15:46 | `incidente-2026-12-25/` |
+| 25-dic, noche | 19:22:11 | 0,96 km | ≤10 km recién a las 20:40, 78 min después | 19:23 | `incidente-2026-12-25-noche/` |
+
+**Avisos externos de RadSat:**
+- **21-dic, 20:55:** GLM **no** registró nada a ≤50 km de Rosario, Colonia. Probablemente fue otra ubicación del celular.
+- **25-dic, 16:05:** GLM sí registró actividad a 2,5 km a esa hora.
+
+En ninguno de los dos casos se conoce la ubicación del dispositivo.
+
+**Correcciones derivadas de las auditorías de ChatGPT (27-dic, todas con prueba de regresión):**
+- `find_gaps` ya no cuenta huecos posteriores a la ventana. Con eso reaparece el reaviso de las 06:24 del 20-dic.
+- El simulador trata una escena ilegible como hueco, no como escena vacía.
+- El vigía usa la cobertura que **cada ciclo vio en su momento**, y solo la de ciclos finalizados «ok»: verde, amarillo o rojo.
+- La unidad systemd acepta el amarillo.
+
+**Pruebas:** 305 en total (1 omitida en esta rama sin el PR #11; con el PR #11, 305 OK):
+- 62 del servicio;
+- 39 del adaptador;
+- 3 del simulador;
+- el resto, del sitio.
+
+**Pendiente de Sergio:** elegir dónde corre el piloto. Recomendación de ChatGPT: Oracle Always Free (pide tarjeta; puede recuperar máquinas con poco uso) o, sin tarjeta, una computadora propia siempre prendida. Después: el transporte real y un vigía externo.
+
+---
+
+## Detalle de los incidentes del 19 y 20-dic
 
 > **Segundo incidente, 20-dic:** reconstrucción en `incidente-2026-12-20/`; coincide con producción (9/119/27,5 y 68/80/0,2). La tormenta se formó encima de Rosario: el primer rayo, a las 04:17:48, ya estaba a 10,6 km; hubo rayos ≤10 km desde las 04:22 y un mínimo de 0,2 km. El sitio no mostró ninguno de los rayos a 2,6 km de 04:20–04:50. Con el prototipo cada 1 min: alerta a las 04:19 e inmediata a las 04:23. **Propuesta concreta de piloto: [`piloto.md`](piloto.md).**
 
@@ -224,7 +260,7 @@ Los resultados están en `incidente-2026-12-19/simulacion_60s.json` y `simulacio
 
 **Sexta revisión (4 pruebas):** límite duro de ciclo de 45 s (< TTL de 55 s), que no guarda ni envía si se supera; fencing en cada guardado, de modo que un dueño con el lease vencido recibe `Conflict`.
 
-**Suite completa del repo:** 263 pruebas OK, con 1 omitida en esta rama sin el PR #11. Junto con los archivos del PR #11 (`238feff`): 282 OK.
+**Suite completa del repo (28-dic):** 305 pruebas OK, con 1 omitida en esta rama sin el PR #11; junto con los archivos del PR #11 (`238feff`), 305 OK. Incluye `tests/test_glm_alert_runner.py` (39, adaptador y vigía) y `tests/test_glm_alert_simulate.py` (3, escenas ilegibles).
 
 ## 7. Reproducir
 
@@ -236,7 +272,7 @@ python3 scripts/glm_alert_simulate.py /tmp/replay <carpeta con lightning_alert_p
 
 ## 8. Decisiones pendientes de Sergio
 
-1. Si se quiere una alerta activa real, elegir la opción A, B o C. B y C implican servicios o equipos nuevos.
+1. Dónde corre el piloto: Oracle Always Free o una computadora propia (ver resumen al inicio). Los dos usan el mismo adaptador Linux (`piloto-linux/`).
 2. El canal de entrega y quién lo recibe.
 3. La creación de los secretos necesarios, fuera del repositorio.
 4. Mientras tanto, opcional y en un PR aparte: que el panel se refresque solo y muestre la distancia mínima. Aun así, eso **no** es una alerta.
