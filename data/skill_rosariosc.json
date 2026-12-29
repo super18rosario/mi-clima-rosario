@@ -256,8 +256,8 @@
     ]
   },
   "history_from_utc": "2026-11-21T12:40:36Z",
-  "history_readings": 5345,
-  "history_to_utc": "2026-12-29T03:20:17Z",
+  "history_readings": 5347,
+  "history_to_utc": "2026-12-29T03:40:18Z",
   "issue_local_times": {
     "2026-11-23": {
       "aifs": "08:34",
