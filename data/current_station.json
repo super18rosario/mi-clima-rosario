@@ -5,8 +5,8 @@
   "station_name": "INIA La Estanzuela",
   "location": "La Estanzuela, Colonia, Uruguay",
   "source_url": "https://gras.inia.uy/agroclima/INIA_WN/inia_le.htm",
-  "observed_at_utc": "2026-12-31T06:02:34Z",
-  "collected_at_utc": "2026-12-31T06:37:29.006348Z",
-  "temperature_c": 12.4,
+  "observed_at_utc": "2026-12-31T07:02:35Z",
+  "collected_at_utc": "2026-12-31T07:20:43.858302Z",
+  "temperature_c": 11.8,
   "observation": true
 }
