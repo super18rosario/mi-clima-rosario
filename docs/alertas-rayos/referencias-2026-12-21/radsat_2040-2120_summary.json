@@ -1,0 +1,46 @@
+{
+  "source": "NOAA GOES-19 GLM-L2-LCFA (bucket público noaa-goes19)",
+  "center": [
+    -34.312,
+    -57.351
+  ],
+  "start_utc": "2026-12-21T23:25:00Z",
+  "end_utc": "2026-12-22T00:25:00Z",
+  "scenes_listed": 179,
+  "scenes_expected": 180,
+  "scenes_unreadable": 0,
+  "coverage_gaps": [
+    {
+      "from_utc": "2026-12-21T23:49:00Z",
+      "to_utc": "2026-12-21T23:49:20Z",
+      "seconds": 20.0
+    }
+  ],
+  "flashes_150km": 3327,
+  "flashes_by_band": {
+    "50km": 4,
+    "25km": 2,
+    "10km": 0
+  },
+  "closest_km": 13.99,
+  "first_crossings": {
+    "50km": {
+      "flash_utc": "2026-12-21T23:27:22.474633Z",
+      "km": 43.5,
+      "available_utc": "2026-12-21T23:27:53Z",
+      "provider_latency_s": 30.5
+    },
+    "25km": {
+      "flash_utc": "2026-12-21T23:37:32.218664Z",
+      "km": 14.0,
+      "available_utc": "2026-12-21T23:37:51Z",
+      "provider_latency_s": 18.8
+    },
+    "10km": null
+  },
+  "availability_latency_s": {
+    "min": 5.0,
+    "median": 10.0,
+    "max": 32.0
+  }
+}
