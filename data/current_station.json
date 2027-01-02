@@ -1,12 +1,12 @@
 {
   "schema": 1,
-  "source": "INUMET / Cardona G4",
-  "station_id": 1737,
-  "station_name": "Cardona G4",
-  "location": "Cardona, Soriano, Uruguay",
+  "source": "INUMET / INIA La Estanzuela",
+  "station_id": 584,
+  "station_name": "INIA La Estanzuela (Automática)",
+  "location": "La Estanzuela, Colonia, Uruguay",
   "source_url": "https://www.inumet.gub.uy/tiempo/estaciones-meteorologicas-automaticas",
-  "observed_at_utc": "2027-01-02T10:00:00Z",
-  "collected_at_utc": "2027-01-02T10:08:45.394934Z",
-  "temperature_c": 17.3,
+  "observed_at_utc": "2027-01-02T11:00:00Z",
+  "collected_at_utc": "2027-01-02T11:31:22.711685Z",
+  "temperature_c": 19.0,
   "observation": true
 }
