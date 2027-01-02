@@ -1,12 +1,12 @@
 {
   "schema": 1,
-  "source": "INIA GRAS / La Estanzuela",
-  "station_id": 584,
-  "station_name": "INIA La Estanzuela",
-  "location": "La Estanzuela, Colonia, Uruguay",
-  "source_url": "https://gras.inia.uy/agroclima/INIA_WN/inia_le.htm",
-  "observed_at_utc": "2027-01-02T09:02:33Z",
-  "collected_at_utc": "2027-01-02T10:01:03.175912Z",
-  "temperature_c": 15.4,
+  "source": "INUMET / Cardona G4",
+  "station_id": 1737,
+  "station_name": "Cardona G4",
+  "location": "Cardona, Soriano, Uruguay",
+  "source_url": "https://www.inumet.gub.uy/tiempo/estaciones-meteorologicas-automaticas",
+  "observed_at_utc": "2027-01-02T10:00:00Z",
+  "collected_at_utc": "2027-01-02T10:08:45.394934Z",
+  "temperature_c": 17.3,
   "observation": true
 }
